@@ -1,0 +1,14 @@
+[Unit]
+Description=DeepSeek V4.1 Flash 1214 on Optane
+RequiresMountsFor=/mnt/optane
+
+[Service]
+Type=notify
+WorkingDirectory=%h/.local/opt/llama-deepseek41
+ExecStart=/usr/bin/python3 -I -B %h/.local/opt/llama-deepseek41/serve.py
+TimeoutStartSec=10min
+TimeoutStopSec=30s
+KillMode=mixed
+MemoryMax=102G
+MemorySwapMax=0
+LimitCORE=0

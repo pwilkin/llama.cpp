@@ -1,5 +1,7 @@
 # MoE cache
 
+For the mixed ROCm and CUDA workstation preset, see [DeepSeek V4.1 Flash 1214 on Optane](../scripts/deepseek41-optane/README.md).
+
 When the experts of MoE layers stay in host memory (`-cmoe`, `-ncmoe`, `-ot`), the MoE cache keeps the most used ones in device memory for small batches (decode, speculative decoding). Large batches still upload the experts they use.
 
 | Argument | |
