@@ -867,6 +867,43 @@ def test_completion_checkpoint_hybrid_swa():
     assert_same_output(actual, expected)
 
 
+# no checkpoint is created before --min-checkpoint-depth tokens, so a rollback into the prefix has to start from zero
+@pytest.mark.parametrize("min_depth,expected_cache_n", [
+    (100, 196),
+    (300, 0),
+])
+def test_completion_checkpoint_min_depth(min_depth: int, expected_cache_n: int):
+    global server
+    server = ServerPreset.tinylfm3omni()
+    server.n_slots = 1
+    server.n_batch = 16
+    server.n_ubatch = 1
+    server.cache_ram = 0
+    server.temperature = 0.0
+    server.min_checkpoint_depth = min_depth
+    server.start()
+
+    def complete(prompt, cache_prompt=True):
+        res = server.make_request("POST", "/completion", data={
+            "prompt": prompt,
+            "n_predict": 4,
+            "n_probs": 5,
+            "cache_prompt": cache_prompt,
+            "return_tokens": True,
+        })
+        assert res.status_code == 200
+        return res.body
+
+    prefix = [1000 + i for i in range(200)]
+    suffix = [5000 + i for i in range(20)]
+
+    expected = complete(prefix + suffix, cache_prompt=False)
+    complete(prefix)
+    actual = complete(prefix + suffix)
+    assert actual["timings"]["cache_n"] == expected_cache_n
+    assert actual["tokens"] == expected["tokens"]
+
+
 # the prompt cache has to be consulted even when the selected slot already holds a usable prefix, and even when the slot was picked by id
 # ref: https://github.com/ggml-org/llama.cpp/issues/28139
 # ref: https://github.com/ggml-org/llama.cpp/issues/28276

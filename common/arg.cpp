@@ -1707,6 +1707,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT").set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"--min-checkpoint-depth"}, "N",
+        string_format("do not create context checkpoints or split the prompt for them before this many tokens, even at message boundaries (default: %d, 0 = no minimum)", params.checkpoint_min_depth),
+        [](common_params & params, int value) {
+            if (value < 0) {
+                throw std::invalid_argument("min-checkpoint-depth must be non-negative");
+            }
+            params.checkpoint_min_depth = value;
+        }
+    ).set_env("LLAMA_ARG_MIN_CHECKPOINT_DEPTH").set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
         {"-cram", "--cache-ram"}, "N",
         string_format("set the maximum cache size in MiB (default: %d, 0 for decision models, -1 - no limit, 0 - disable)"
             "[(more info)](https://github.com/ggml-org/llama.cpp/pull/16391)", params.cache_ram_mib),
