@@ -1252,6 +1252,8 @@ struct ggml_backend_sched {
 
     ggml_backend_sched_copy_callback callback_copy;
     void * callback_copy_user_data;
+    bool moe_overlap;
+    int prefix_nodes;
 
     ggml_backend_sched_realloc_callback callback_realloc;
     void * callback_realloc_user_data;
@@ -1815,6 +1817,14 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
                     if (src_buf != NULL && src_buf->usage == GGML_BACKEND_BUFFER_USAGE_WEIGHTS) {
                         int src_backend_id = tensor_backend_id(src);
                         if (src_backend_id != cur_backend_id && !ggml_backend_sched_buffer_supported(sched, src, cur_backend_id)) {
+                            // Keep both slot lookups, or adjacent tiles using the same weight, in one split.
+                            if (sched->moe_overlap && sched->n_copies == 1 && j == 0 && split->n_inputs > 0 &&
+                                    split->inputs[0].tensor == src &&
+                                    (node->op == GGML_OP_GET_ROWS ||
+                                     (node->op == GGML_OP_MUL_MAT_ID && i > 0 && graph->nodes[i - 1]->op == GGML_OP_MUL_MAT_ID &&
+                                      graph->nodes[i - 1]->src[0] == split->inputs[0].copy))) {
+                                continue;
+                            }
                             need_new_split = true;
                             break;
                         }
@@ -2261,6 +2271,16 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
         return false;
     }
 
+    // The MoE callback reads routes and queues writes in order on the compute stream.
+    if (sched->moe_overlap && sched->n_copies == 1 && sched->callback_copy && !sched->callback_eval &&
+            !sched->events[split_backend_id][sched->cur_copy] && ggml_backend_sched_is_host_weight(input) &&
+            strcmp(ggml_backend_name(split_backend), "ROCm0") == 0 &&
+            (strncmp(input->name, "moe_cache.slot_map-", 19) == 0 ||
+             (input->ne[2] == 384 && strstr(input->name, "_exps.weight"))) &&
+            sched->callback_copy(split_backend, input, input_cpy, &split->graph, sched->callback_copy_user_data)) {
+        return false;
+    }
+
     // wait for the split backend to finish using the input before overwriting it
     if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
         ggml_backend_event_wait(split_backend, sched->events[split_backend_id][sched->cur_copy]);
@@ -2393,7 +2413,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         }
 
         if (!sched->callback_eval) {
-            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+            ggml_cgraph tail;
+            ggml_cgraph * work = &split->graph;
+            if (sched->prefix_nodes > 0) {
+                tail = ggml_graph_view(work, sched->prefix_nodes, work->n_nodes);
+                sched->prefix_nodes = 0;
+                work = &tail;
+            }
+            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, work);
             if (ec != GGML_STATUS_SUCCESS) {
                 return ec;
             }
@@ -2651,6 +2678,18 @@ void ggml_backend_sched_set_eval_callback(ggml_backend_sched_t sched, ggml_backe
     GGML_ASSERT(sched);
     sched->callback_eval = callback;
     sched->callback_eval_user_data = user_data;
+}
+
+void ggml_backend_sched_set_moe_overlap(ggml_backend_sched_t sched, bool enabled) {
+    sched->moe_overlap = enabled;
+}
+
+void ggml_backend_sched_compute_prefix(ggml_backend_sched_t sched, ggml_backend_t backend, ggml_cgraph * graph, int count) {
+    GGML_ASSERT(sched->moe_overlap && !sched->callback_eval && sched->prefix_nodes == 0);
+    GGML_ASSERT(count > 0 && count < graph->n_nodes);
+    ggml_cgraph prefix = ggml_graph_view(graph, 0, count);
+    GGML_ASSERT(ggml_backend_graph_compute_async(backend, &prefix) == GGML_STATUS_SUCCESS);
+    sched->prefix_nodes = count;
 }
 
 void ggml_backend_sched_set_copy_callback(ggml_backend_sched_t sched, ggml_backend_sched_copy_callback callback, void * user_data) {

@@ -2,6 +2,7 @@
 #include "llama-impl.h"
 
 #include "llama-kv-cache-dsv4.h"
+#include "llama-moe-cache.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -1161,8 +1162,10 @@ llama_model_deepseek41::graph::graph(const llm_graph_params & params) :
         ggml_tensor * residual = inpL;
         const hc_mixes attn_mix = build_hc_mixes(inpL, layer.hc_attn_fn, layer.hc_attn_scale, layer.hc_attn_base, il);
 
+        // Use the fallback for the pre-mix that crosses devices.
+        const bool cross_device = moe_cache && moe_cache->optane_enabled() && il > 0 && model.dev_layer(il - 1) != model.dev_layer(il);
         // the first layer's attention collapses with the identity pre-mix: copy 0
-        cur = pre_prev ? build_hc_pre(inpL, pre_prev, il) : ggml_cont(ctx0, ggml_view_2d(ctx0, inpL, n_embd, n_tokens, inpL->nb[2], 0));
+        cur = pre_prev ? build_hc_pre(inpL, pre_prev, cross_device ? -1 : il) : ggml_cont(ctx0, ggml_view_2d(ctx0, inpL, n_embd, n_tokens, inpL->nb[2], 0));
         cb(cur, "hc_attn_pre", il);
 
         cur = build_norm(cur, layer.attn_norm, nullptr, LLM_NORM_RMS, il);
@@ -1196,7 +1199,15 @@ llama_model_deepseek41::graph::graph(const llm_graph_params & params) :
             exp_probs_b = layer.ffn_exp_probs_b_vl;
         }
 
-        // the reference normalizes only when it routes to more than one expert
+        ggml_tensor * ffn_shexp = build_ffn(cur,
+                layer.ffn_up_shexp, nullptr,
+                layer.ffn_gate_shexp, nullptr,
+                layer.ffn_down_shexp, nullptr,
+                nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
+        cb(ffn_shexp, "ffn_shexp", il);
+
+        shared_expert = ffn_shexp;
+        // The reference normalizes only when it routes to more than one expert.
         ggml_tensor * moe_out = build_moe_ffn(cur,
                 layer.ffn_gate_inp,
                 layer.ffn_up_exps,
@@ -1210,13 +1221,7 @@ llama_model_deepseek41::graph::graph(const llm_graph_params & params) :
                 il, logits);
         cb(moe_out, "ffn_moe_out", il);
 
-        ggml_tensor * ffn_shexp = build_ffn(cur,
-                layer.ffn_up_shexp, nullptr,
-                layer.ffn_gate_shexp, nullptr,
-                layer.ffn_down_shexp, nullptr,
-                nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
-        cb(ffn_shexp, "ffn_shexp", il);
-
+        shared_expert = nullptr;
         cur = ggml_add(ctx0, moe_out, ffn_shexp);
         cb(cur, "ffn_out", il);
 

@@ -392,6 +392,10 @@ extern "C" {
     GGML_API void                 ggml_backend_sched_set_eval_callback(ggml_backend_sched_t sched, ggml_backend_sched_eval_callback callback, void * user_data);
 
     // Set a callback to be called when the inputs weights of a split are being copied
+    // A copy callback may enqueue an independent prefix before uploading missing experts.
+    GGML_API void ggml_backend_sched_set_moe_overlap(ggml_backend_sched_t sched, bool enabled);
+    GGML_API void ggml_backend_sched_compute_prefix(ggml_backend_sched_t sched, ggml_backend_t backend, struct ggml_cgraph * graph, int count);
+
     GGML_API void                 ggml_backend_sched_set_copy_callback(ggml_backend_sched_t sched, ggml_backend_sched_copy_callback callback, void * user_data);
 
     // Set a callback to be called when the compute buffers of a graph are being reallocated

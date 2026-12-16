@@ -781,6 +781,12 @@ void llama_context::sched_new(const sched_params & params) {
             backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), params.max_nodes, params.parallel, params.op_offload));
 
     ggml_backend_sched_set_copy_callback(sched.get(), sched_copy_experts, this);
+    if (moe_cache && moe_cache->optane_enabled()) {
+        if (cparams.cb_eval || cparams.n_seq_max != 1 || cparams.moe_cache_cpu_share != 0 || params.parallel) {
+            throw std::runtime_error("Optane overlap requires a single sequence, no CPU share and no evaluation callback");
+        }
+        ggml_backend_sched_set_moe_overlap(sched.get(), true);
+    }
     ggml_backend_sched_set_realloc_callback(sched.get(), sched_graph_realloc, this);
 
     sched_params_cur = params;
@@ -800,7 +806,10 @@ void llama_context::sched_reserve() {
     const int64_t t_start_us = ggml_time_us();
 
     const uint32_t n_seqs = cparams.n_seq_max;
-    const uint32_t n_tokens = std::min(cparams.n_ctx, cparams.n_ubatch);
+    // Allocate the joined graph on the first prefill, when its attention mask sizes are known.
+    const bool defer_prefill = (moe_cache && moe_cache->optane_enabled()) && model.arch == LLM_ARCH_DEEPSEEK41 &&
+            n_seqs == 1 && cparams.n_ubatch == 1024 && !model.no_alloc();
+    const uint32_t n_tokens = defer_prefill ? 8 : std::min(cparams.n_ctx, cparams.n_ubatch);
 
     const size_t max_nodes = this->graph_max_nodes();
 
@@ -2396,6 +2405,28 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         ggml_backend_event_wait(h_nextn_backend, ev_h_nextn_read.get());
     }
 
+    // Freeze the per-ubatch masks before advancing the DSV4 memory context.
+    // Limit joined masks to the first 16K positions. Later batches use ordinary microbatches.
+    constexpr int n_tiles = 4;
+    const bool layerwise = (moe_cache && moe_cache->optane_enabled()) && model.arch == LLM_ARCH_DEEPSEEK41 &&
+            n_tokens_all == 4096 && cparams.n_ubatch == 1024 && n_seq_max == 1 &&
+            balloc->get_batch().pos && balloc->get_batch().pos[n_tokens_all - 1] < 16384 &&
+            (n_outputs_all == 0 || (n_outputs_all == 1 && balloc->get_batch().logits[n_tokens_all - 1])) &&
+            !cparams.embeddings && !has_samplers && !inject_src && !state_src &&
+            !layer_inp_dev && !write_h_nextn && !cparams.cb_eval;
+    std::vector<std::unique_ptr<llm_graph_result>> tiles;
+    std::vector<ggml_backend_buffer_ptr> tile_buffers;
+    std::unique_ptr<llm_graph_result> joined;
+    auto reset_tiles = [&]() {
+        copy_experts.ids = nullptr;
+        ggml_backend_sched_synchronize(sched.get());
+        ggml_backend_sched_reset(sched.get());
+        gf_res_prev_active = nullptr;
+    };
+    if (layerwise) {
+        reset_tiles();
+    }
+
     do {
         const auto & ubatch = mctx->get_ubatch();
 
@@ -2417,7 +2448,81 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
         ggml_status status;
 
-        const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
+        const llm_graph_result * res = nullptr;
+        if (!layerwise) {
+            res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
+        } else {
+            GGML_ASSERT(ubatch.n_tokens == 1024 && ubatch.n_seqs == 1);
+            GGML_ASSERT(n_outputs == ((int) tiles.size() + 1 == n_tiles ? n_outputs_all : 0));
+            if (!mctx->apply()) {
+                return -3;
+            }
+            tiles.emplace_back(std::make_unique<llm_graph_result>(graph_max_nodes()/8));
+            auto * tile = tiles.back().get();
+            auto * graph = model.build_graph(graph_params(tile, ubatch, mctx.get(), ctx_type_to_graph_type(cparams.ctx_type)));
+            GGML_ASSERT(graph != nullptr);
+            for (auto * t = ggml_get_first_tensor(tile->get_ctx()); t; t = ggml_get_next_tensor(tile->get_ctx(), t)) {
+                if (!(t->flags & GGML_TENSOR_FLAG_INPUT) || t->buffer || t->view_src || ggml_nbytes(t) == 0) {
+                    continue;
+                }
+                auto * buft = ggml_backend_cpu_buffer_type();
+                tile_buffers.emplace_back(ggml_backend_buft_alloc_buffer(buft, ggml_backend_buft_get_alloc_size(buft, t)));
+                auto * buf = tile_buffers.back().get();
+                GGML_ASSERT(buf && ggml_backend_tensor_alloc(buf, t, ggml_backend_buffer_get_base(buf)) == GGML_STATUS_SUCCESS);
+            }
+            tile->set_inputs(&ubatch);
+            if ((int) tiles.size() < n_tiles) {
+                n_tokens_prev += ubatch.n_tokens;
+                continue;
+            }
+
+            // Advance each causal stream to the next routed weight, then run all users of that weight together.
+            joined = std::make_unique<llm_graph_result>(graph_max_nodes());
+            auto * all = joined->get_gf();
+            std::vector<int> cursor(tiles.size(), 0);
+            int stages = 0;
+            int calls = 0;
+            while (true) {
+                ggml_tensor * weight = nullptr;
+                for (size_t j = 0; j < tiles.size(); ++j) {
+                    auto * part = tiles[j]->get_gf();
+                    while (cursor[j] < ggml_graph_n_nodes(part)) {
+                        auto * op = ggml_graph_node(part, cursor[j]);
+                        if (op->op == GGML_OP_MUL_MAT_ID && op->src[0]->buffer && ggml_backend_buffer_is_host(op->src[0]->buffer)) {
+                            GGML_ASSERT(!weight || weight == op->src[0]);
+                            weight = op->src[0];
+                            break;
+                        }
+                        if (op->flags & GGML_TENSOR_FLAG_COMPUTE) {
+                            ggml_build_forward_expand(all, op);
+                        } else {
+                            ggml_build_forward_order(all, op);
+                        }
+                        ++cursor[j];
+                    }
+                }
+                if (!weight) {
+                    break;
+                }
+                ++stages;
+                for (size_t j = 0; j < tiles.size(); ++j) {
+                    auto * part = tiles[j]->get_gf();
+                    if (cursor[j] < ggml_graph_n_nodes(part)) {
+                        auto * op = ggml_graph_node(part, cursor[j]++);
+                        GGML_ASSERT(op->src[0] == weight && (op->flags & GGML_TENSOR_FLAG_COMPUTE));
+                        ggml_build_forward_expand(all, op);
+                        ++calls;
+                    }
+                }
+            }
+            LLAMA_LOG_DEBUG("%s: DSV41 tiled prefill %zu tiles, %d expert ops, %d stages, %d nodes\n",
+                    __func__, tiles.size(), calls, stages, ggml_graph_n_nodes(all));
+            GGML_ASSERT(calls > stages && stages > 0);
+            status = ggml_backend_sched_alloc_graph(sched.get(), all) ? graph_compute(all, true) : GGML_STATUS_ALLOC_FAILED;
+            if (status == GGML_STATUS_SUCCESS) {
+                res = tile;
+            }
+        }
 
         if (!res) {
             // the last ubatch failed or was aborted -> remove all positions of that ubatch from the memory module
@@ -2432,6 +2537,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                 pos_min[seq_id] = std::min(pos_min[seq_id], ubatch.pos[i]);
             }
 
+            if (layerwise) {
+                // All four tiles belong to the same sequence and were submitted as one graph.
+                reset_tiles();
+                pos_min[ubatch.seq_id[0][0]] = balloc->get_batch().pos[0];
+            }
             for (int s = 0; s < LLAMA_MAX_SEQ; ++s) {
                 if (pos_min[s] == std::numeric_limits<llama_pos>::max()) {
                     continue;
@@ -2586,6 +2696,10 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         n_outputs_prev += n_outputs;
         n_tokens_prev  += ubatch.n_tokens;
     } while (mctx->next());
+
+    if (layerwise) {
+        reset_tiles();
+    }
 
     if (layer_inp_dev && ev_layer_inp_written) {
         ggml_backend_event_record(ev_layer_inp_written.get(), layer_inp_backend);
@@ -2982,6 +3096,9 @@ uint32_t llama_context::graph_max_nodes() const {
         res *= 4;
     }
 
+    if (model.arch == LLM_ARCH_DEEPSEEK41 && (moe_cache && moe_cache->optane_enabled())) {
+        res *= 8;
+    }
     return res;
 }
 
@@ -3244,36 +3361,88 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
     if (ids != st.ids || (int64_t) st.used.size() != n_expert) {
         st.used.assign(n_expert, false);
 
-        const size_t row_bytes = (size_t) ids->ne[0]*sizeof(int32_t);
-        if (ids->nb[0] == sizeof(int32_t) && (ids->ne[1] <= 1 || ids->nb[1] >= row_bytes)) {
-            st.ids_data.resize((size_t) ids->ne[0]*ids->ne[1]);
-            if (ids->nb[1] == row_bytes || ids->ne[1] <= 1) {
-                ggml_backend_tensor_get_async(backend, ids, st.ids_data.data(), 0, st.ids_data.size()*sizeof(int32_t));
-            } else {
-                ggml_backend_tensor_get_2d_async(
-                    backend, ids, st.ids_data.data(),
-                    0, row_bytes, ids->ne[1], ids->nb[1], row_bytes);
+        // A single stream fence covers all of the route reads in this split.
+        size_t count = 0;
+        int n_ops = 0;
+        const bool tiled = lctx->moe_cache && lctx->moe_cache->optane_enabled();
+        const int limit = tiled ? ggml_graph_n_nodes(graph) : 1;
+        bool pack = tiled;
+        for (; n_ops < limit; ++n_ops) {
+            const ggml_tensor * op = ggml_graph_node(graph, n_ops);
+            if (op->op != GGML_OP_MUL_MAT_ID || op->src[0] != dst) {
+                break;
+            }
+            const ggml_tensor * t = op->src[2];
+            pack = pack && t->type == GGML_TYPE_I32 && t->nb[0] == sizeof(int32_t) &&
+                    t->ne[2] == 1 && t->ne[3] == 1 && t->nb[1] >= t->ne[0]*sizeof(int32_t);
+            count += ggml_nelements(t);
+        }
+        if (pack) {
+            st.ids_data.resize(count);
+            size_t pos = 0;
+            for (int k = 0; k < n_ops; ++k) {
+                const auto * t = ggml_graph_node(graph, k)->src[2];
+                const size_t row = t->ne[0]*sizeof(int32_t);
+                if (ggml_is_contiguous(t)) {
+                    ggml_backend_tensor_get_async(backend, t, st.ids_data.data() + pos, 0, ggml_nbytes(t));
+                } else {
+                    ggml_backend_tensor_get_2d_async(backend, t, st.ids_data.data() + pos, 0, row, t->ne[1], t->nb[1], row);
+                }
+                pos += ggml_nelements(t);
             }
             ggml_backend_synchronize(backend);
-
-            for (const int32_t id : st.ids_data) {
+            for (int32_t id : st.ids_data) {
                 GGML_ASSERT(id >= 0 && id < n_expert);
                 st.used[id] = true;
             }
         } else {
-            st.ids_data.resize(ggml_nbytes(ids)/sizeof(int32_t));
-            ggml_backend_tensor_get_async(backend, ids, st.ids_data.data(), 0, ggml_nbytes(ids));
-            ggml_backend_synchronize(backend);
+            // A tiled split needs the union of routes for its adjacent matmuls.
+            for (int k = 0; k < n_ops; ++k) {
+                const ggml_tensor * ids = ggml_graph_node(graph, k)->src[2];
+                const size_t row_bytes = (size_t) ids->ne[0]*sizeof(int32_t);
+                if (ids->nb[0] == sizeof(int32_t) && (ids->ne[1] <= 1 || ids->nb[1] >= row_bytes)) {
+                    st.ids_data.resize((size_t) ids->ne[0]*ids->ne[1]);
+                    if (ids->nb[1] == row_bytes || ids->ne[1] <= 1) {
+                        ggml_backend_tensor_get_async(backend, ids, st.ids_data.data(), 0, st.ids_data.size()*sizeof(int32_t));
+                    } else {
+                        ggml_backend_tensor_get_2d_async(
+                            backend, ids, st.ids_data.data(),
+                            0, row_bytes, ids->ne[1], ids->nb[1], row_bytes);
+                    }
+                    ggml_backend_synchronize(backend);
 
-            for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
-                for (int64_t i0 = 0; i0 < ids->ne[0]; i0++) {
-                    const int32_t id = st.ids_data[i1*ids->nb[1]/sizeof(int32_t) + i0*ids->nb[0]/sizeof(int32_t)];
-                    GGML_ASSERT(id >= 0 && id < n_expert);
-                    st.used[id] = true;
+                    for (const int32_t id : st.ids_data) {
+                        GGML_ASSERT(id >= 0 && id < n_expert);
+                        st.used[id] = true;
+                    }
+                } else {
+                    st.ids_data.resize(ggml_nbytes(ids)/sizeof(int32_t));
+                    ggml_backend_tensor_get_async(backend, ids, st.ids_data.data(), 0, ggml_nbytes(ids));
+                    ggml_backend_synchronize(backend);
+
+                    for (int64_t i1 = 0; i1 < ids->ne[1]; i1++) {
+                        for (int64_t i0 = 0; i0 < ids->ne[0]; i0++) {
+                            const int32_t id = st.ids_data[i1*ids->nb[1]/sizeof(int32_t) + i0*ids->nb[0]/sizeof(int32_t)];
+                            GGML_ASSERT(id >= 0 && id < n_expert);
+                            st.used[id] = true;
+                        }
+                    }
+                }
+            }
+
+        }
+
+        // The pruned tail has one compact route tensor instead of four tiles.
+        if (n_expert == 384 && pack && count == st.ids_data.size()) {
+            int il = -1;
+            if (sscanf(src->name, "blk.%d.", &il) == 1 && il >= 0 && il < 37) {
+                const bool full = il < 21 && n_ops == 4 && count == 4096*6;
+                const bool tail = il >= 21 && n_ops == 1 && count == 128*6;
+                if (full || tail) {
+                    lctx->moe_cache->record_prompt_routes(il, st.ids_data);
                 }
             }
         }
-
         st.ids = ids;
     }
 

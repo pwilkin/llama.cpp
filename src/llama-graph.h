@@ -1171,6 +1171,7 @@ struct llm_graph_context {
     const llama_moe_cache        * moe_cache;
 
     const llama_hadamard * hdmd;
+    ggml_tensor * shared_expert = nullptr;
 
     ggml_tensor * layer_inp_dev;
     ggml_tensor * layer_inp_src;
