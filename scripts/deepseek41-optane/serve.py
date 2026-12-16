@@ -16,7 +16,7 @@ PORT = 8080
 COMMAND = [
     ROOT / "bin/llama-server", "-m", MODEL, "--alias", "DeepSeek-V4.1-Flash-1214",
     "--host", "127.0.0.1", "--port", str(PORT), "-np", "1", "--jinja",
-    "-c", "262144", "-b", "4096", "-ub", "1024", "--cache-ram", "2048", "-ctxcp", "4",
+    "-c", "262144", "-b", "4096", "-ub", "1024", "--cache-ram", "2048", "-ctxcp", "4", "--min-checkpoint-depth", "16384",
     "-dev", "ROCm0,CUDA0", "-ts", "96,4", "-ngl", "99",
     # Overrides use first-match order. Place the CUDA layers before the CPU expert fallback.
     "-ot", r"blk\.(37|38|39)\.ffn_.*_exps=CUDA0,output.weight=ROCm0",

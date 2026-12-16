@@ -9,7 +9,7 @@ This Linux user service runs the seven-shard [Q2_K-Fast model](https://huggingfa
 | Device expert cache | 14,720 MiB |
 | Host expert cache including page padding | 94 GiB (96,256 MiB budget) |
 | Prompt cache | 2 GiB (2,048 MiB) |
-| Context checkpoints | Up to 4 per slot |
+| Context checkpoints | Up to 4 per slot, none before 16,384 tokens |
 
 ## Build and install
 
@@ -46,6 +46,6 @@ The 94 GiB of pinned host memory is only the expert tier. Allow room for the res
 
 Setting `LLAMA_DSV41_OPTANE=1` opts into this model layout. The launcher also sets `LLAMA_MOE_CACHE_DIRECT_IO=1` and points `LLAMA_MOE_CACHE_PRELOAD` at `experts.txt`. The profile starts with a count followed by ranked rows of layer, expert and initial usage score. It contains all 384 experts for each of the 37 cached layers, ranked from a mix of workloads. The last three layers keep their routed experts on CUDA0.
 
-Eligible 4,096-token batches in the first 16,384 positions group four microbatches by layer to reuse each expert upload. Other prompt batches use the ordinary microbatch path. Checkpoints can split the final batch into smaller pieces, including when a prompt is exactly 4,096 tokens long. Prompt routes guide host retention. During single-token generation, seven late layers borrow scratch space for extra device slots. The scheduler can run resident experts while it transfers missing ones. The scratch slots are discarded on return to prefill.
+Eligible 4,096-token batches in the first 16,384 positions group four microbatches by layer to reuse each expert upload. Other prompt batches use the ordinary microbatch path. The launcher passes `--min-checkpoint-depth 16384`, so checkpoints do not split prompt batches in this range. Past 16,384 tokens a checkpoint can split the final batch into smaller pieces. A conversation shorter than 16,384 tokens has no checkpoints, so an edit to its earlier history reprocesses the prompt from the start. Prompt routes guide host retention. During single-token generation, seven late layers borrow scratch space for extra device slots. The scheduler can run resident experts while it transfers missing ones. The scratch slots are discarded on return to prefill.
 
 The context setting is a capacity limit. Prompt processing speed, checkpoint size and memory pressure depend on the actual sequence length.
