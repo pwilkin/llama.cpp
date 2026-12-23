@@ -72,6 +72,8 @@ struct ggml_hrx_device_context {
     std::mutex   shared_stream_mutex;
     // True until the host waits for buffer_stream. A flush is not enough: transfer_queue reads do not wait for buffer_stream.
     bool         upload_pending = false;
+    // Last graph of each backend stream. Fills wait for them: a graph can still write the KV cells that a fill clears.
+    std::map<hrx_stream_t, hrx_timeline_point_t> graph_points;
     ggml_backend_buffer_t relative_pos_scratch = nullptr;
 
     ggml_backend_buffer_type buft = {};
@@ -119,6 +121,13 @@ struct ggml_hrx_snapshot {
 bool ggml_hrx_restore_input(ggml_tensor * row, ggml_hrx_snapshot & state);
 std::shared_ptr<ggml_hrx_snapshot> ggml_hrx_gdn_snapshot(const ggml_tensor * t);
 
+// Grow-only device buffer. Old buffers stay alive until the context is freed.
+struct ggml_hrx_stage {
+    std::vector<ggml_backend_buffer_t> buffers;
+    ggml_tensor                        tensor = {};
+    const ggml_tensor * get(struct ggml_backend_hrx_context * ctx, size_t size);
+};
+
 struct ggml_backend_hrx_context {
     std::vector<std::shared_ptr<ggml_hrx_snapshot>> snapshots;
     ggml_hrx_device_context * device      = nullptr;
@@ -126,12 +135,22 @@ struct ggml_backend_hrx_context {
     std::string               name;
     uint64_t                  weight_version = 0;
     uint64_t                  upload_wait = 0; // Last buffer_stream timeline value that this stream waits on.
+    std::vector<hrx_event_t>  event_waits;     // Events that the next work of this stream waits on.
 
     // Grow-only device scratch for op partial results. Old buffers stay alive until the context is freed.
-    std::vector<ggml_backend_buffer_t> scratch;
-    ggml_tensor                        scratch_tensor = {};
+    ggml_hrx_stage                     scratch;
+    // F16 copy of the attention input that the Q, K and V projections of a layer share. The source is valid within one pass over the nodes.
+    ggml_hrx_stage                     proj_stage;
+    const ggml_tensor *                proj_stage_src = nullptr;
+    // Gated attention output rows (BF16) on the way to the output projection
+    ggml_hrx_stage                     out_stage;
+    // Packed V of the first v_stage_kv cache rows at v_stage_src. Valid within one pass, as ggml_hrx_v_keep planned.
+    ggml_hrx_stage                     v_stage;
+    const void *                       v_stage_src = nullptr;
+    int64_t                            v_stage_kv = 0;
     // Offset (in halves) of the expert rows that the next HC combine sums. Valid only between the two fusions of ggml_hrx_moe_deferred.
     int64_t                            moe_rows = -1;
+    int64_t                            moe_pitch = 0;  // distance of these rows (in halves)
     ggml_hrx_fa_cls_slot               fa_cls_slots[4] = {};
     uint64_t                           fa_cls_clock = 0;
     std::vector<ggml_backend_buffer_t> fa_cls_buffers;

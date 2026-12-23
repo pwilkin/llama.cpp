@@ -9,6 +9,9 @@
 
 target.decl @ggml_wave32
 
+// 1: the output is multiplied by the sigmoid of its gate and stored as BF16 rows of n_head * 256 + 64 values, else F32
+config.decl @ggml.qsa.quad.gate : %value: index where [range(%value, 0, 1)]
+
 func.def inline @ggml_qsa_quad_nib(%r: i32, %j: index) -> (i32) {
   %c4 = index.constant 4 : index
   %c15 = scalar.constant 15 : i32
@@ -358,7 +361,7 @@ func.def inline @ggml_qsa_quad_softmax(%raw: vector<8xf32>, %masks: vector<4xi32
 
 // One 16-channel group of O for the 2 queries x 8 heads of a fragment: divide by l, transpose through the wave's LDS tile,
 // store rows of 4 channels.
-func.def inline @ggml_qsa_quad_store(%acc: vector<8xf32>, %den: vector<8xf32>, %shared: buffer, %tr_off: offset, %dst_view: view<[%dst_span]xf32>, %dst_span: index, %ch0: index, %tok_a: index, %tok_b: index, %head_base: index, %n_head: index, %n_q: index, %lane: index) {
+func.def inline @ggml_qsa_quad_store(%acc: vector<8xf32>, %den: vector<8xf32>, %shared: buffer, %tr_off: offset, %dst_view: view<[%dst_span]xf32>, %dst_span: index, %ch0: index, %tok_a: index, %tok_b: index, %head_base: index, %n_head: index, %n_q: index, %lane: index, %dst: buffer, %gate: buffer, %gate_span: index) {
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -389,8 +392,38 @@ func.def inline @ggml_qsa_quad_store(%acc: vector<8xf32>, %den: vector<8xf32>, %
       %oc = index.add %ch0, %sch : index
       %o0 = index.add %ob, %oc : index
       %last = index.sub %dst_span, %c4 : index
-      %o = index.assume %o0 [range(%o0, 0, 2147483643), multiple_of(%o0, 4), le(%o0, %last)] : index
-      vector.store %vals, %dst_view[%o] : vector<4xf32>, view<[%dst_span]xf32>
+      %gated = config.get @ggml.qsa.quad.gate : index
+      %is_gated = index.cmp eq, %gated, %c1 : index
+      scf.if %is_gated {
+        %zero_b = index.constant 0 : offset
+        %c64 = index.constant 64 : index
+        %c512 = index.constant 512 : index
+        %g_row = index.mul %row, %c512 : index
+        %g0 = index.add %g_row, %oc : index
+        %g_last = index.sub %gate_span, %c4 : index
+        %go = index.assume %g0 [range(%g0, 0, 2147483643), multiple_of(%g0, 4), le(%g0, %g_last)] : index
+        %gate_v = buffer.view %gate[%zero_b] : buffer -> view<[%gate_span]xf32>
+        %g4 = vector.load %gate_v[%go] : view<[%gate_span]xf32> -> vector<4xf32>
+        %e0 = vector.extract %g4[0] : vector<4xf32> -> f32
+        %e1 = vector.extract %g4[1] : vector<4xf32> -> f32
+        %e2 = vector.extract %g4[2] : vector<4xf32> -> f32
+        %e3 = vector.extract %g4[3] : vector<4xf32> -> f32
+        %s0 = scalar.logisticf %e0 : f32
+        %s1 = scalar.logisticf %e1 : f32
+        %s2 = scalar.logisticf %e2 : f32
+        %s3 = scalar.logisticf %e3 : f32
+        %s4 = vector.from_elements %s0, %s1, %s2, %s3 : vector<4xf32>
+        %p4 = vector.mulf %vals, %s4 : vector<4xf32>
+        %b4 = vector.fptrunc %p4 : vector<4xf32> to vector<4xbf16>
+        %pad = index.mul %tok, %c64 : index
+        %b0 = index.add %o0, %pad : index
+        %bo = index.assume %b0 [range(%b0, 0, 2147483643), multiple_of(%b0, 4), le(%b0, %last)] : index
+        %out_v = buffer.view %dst[%zero_b] : buffer -> view<[%dst_span]xbf16>
+        vector.store %b4, %out_v[%bo] : vector<4xbf16>, view<[%dst_span]xbf16>
+      } else {
+        %o = index.assume %o0 [range(%o0, 0, 2147483643), multiple_of(%o0, 4), le(%o0, %last)] : index
+        vector.store %vals, %dst_view[%o] : vector<4xf32>, view<[%dst_span]xf32>
+      }
     }
   }
   kernel.barrier<workgroup> scope(subgroup) ordering(acq_rel)
@@ -403,7 +436,8 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_ext_qsa_quad") @ggml_fla
   %threads = index.constant 128 : index
   %one = index.constant 1 : index
   kernel.launch.config workgroups(%n_quads, %n_kvh, %one) workgroup_size(%threads, %one, %one) : index
-} launch(%n_q_in: index, %n_head_in: index, %n_kv_in: index, %q_s1_in: index, %q_s2_in: index, %q_span_in: index, %k_s1_in: index, %k_s2_in: index, %v_s2_in: index, %dst_span_in: index, %n_quads_in: index, %cap_in: index, %u_span_in: index, %scale_bits: index, %q: buffer, %k: buffer, %v: buffer, %u: buffer, %dst: buffer) {
+} launch(%n_q_in: index, %n_head_in: index, %n_kv_in: index, %q_s1_in: index, %q_s2_in: index, %q_span_in: index, %k_s1_in: index, %k_s2_in: index, %v_s2_in: index, %dst_span_in: index, %n_quads_in: index, %cap_in: index, %u_span_in: index, %scale_bits: index, %gate_span_in: index, %q: buffer, %k: buffer, %v: buffer, %u: buffer, %dst: buffer, %gate: buffer) {
+  %gate_span = index.assume %gate_span_in [range(%gate_span_in, 4, 2147483647)] : index
   %n_q = index.assume %n_q_in [range(%n_q_in, 1, 32768)] : index
   %n_head = index.assume %n_head_in [range(%n_head_in, 8, 128)] : index
   %n_kv = index.assume %n_kv_in [range(%n_kv_in, 2048, 65536), multiple_of(%n_kv_in, 256)] : index
@@ -774,13 +808,13 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_ext_qsa_quad") @ggml_fla
   %nzB = scalar.cmpf ogt, %lB, %c0_f32 : f32
   %divB = scf.select %nzB, %lB, %c1_f32 : f32
   %denB = vector.splat %divB : vector<8xf32>
-  func.call @ggml_qsa_quad_store(%faA0, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch0, %tok0, %tok1, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faB0, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch0, %tok2, %tok3, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faA1, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch1, %tok0, %tok1, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faB1, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch1, %tok2, %tok3, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faA2, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch2, %tok0, %tok1, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faB2, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch2, %tok2, %tok3, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faA3, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch3, %tok0, %tok1, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
-  func.call @ggml_qsa_quad_store(%faB3, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch3, %tok2, %tok3, %head_base, %n_head, %n_q, %lane) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index) -> ()
+  func.call @ggml_qsa_quad_store(%faA0, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch0, %tok0, %tok1, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faB0, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch0, %tok2, %tok3, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faA1, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch1, %tok0, %tok1, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faB1, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch1, %tok2, %tok3, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faA2, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch2, %tok0, %tok1, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faB2, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch2, %tok2, %tok3, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faA3, %denA, %shared, %wave_tr_off, %dst_view, %dst_span, %ch3, %tok0, %tok1, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
+  func.call @ggml_qsa_quad_store(%faB3, %denB, %shared, %wave_tr_off, %dst_view, %dst_span, %ch3, %tok2, %tok3, %head_base, %n_head, %n_q, %lane, %dst_al, %gate, %gate_span) : (vector<8xf32>, vector<8xf32>, buffer, offset, view<[%dst_span]xf32>, index, index, index, index, index, index, index, index, buffer, buffer, index) -> ()
   kernel.return
 }

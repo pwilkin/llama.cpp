@@ -128,6 +128,38 @@ kernel.def target(@ggml_wave32) export("ggml_q8_stage_f16") @ggml_q8_stage_f16(%
   kernel.return
 }
 
+// F32 rows of 4 * cols values to F16 rows with a pitch of 4 * pitch values. A pitch that is a power of two is slow to read back (row stride of 8 KB: 3 times the kernel time, Strix Halo).
+kernel.def target(@ggml_wave32) export("ggml_q8_stage_f16_pitch") @ggml_q8_stage_f16_pitch(%vecs: index) {
+  %c1 = index.constant 1 : index
+  %c255 = index.constant 255 : index
+  %c256 = index.constant 256 : index
+  %rounded = index.add %vecs, %c255 : index
+  %groups = index.div %rounded, %c256 : index
+  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+} launch(%vecs: index, %cols_in: index, %pitch_in: index, %out_vecs: index, %src: buffer, %dst: buffer) {
+  %z = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c256 = index.constant 256 : index
+  %cols = index.assume %cols_in [range(%cols_in, 1, 65536)] : index
+  %pitch = index.assume %pitch_in [range(%pitch_in, 1, 65600)] : index
+  %g = kernel.workgroup.id<x> : index
+  %lid = kernel.workitem.id<x> : index
+  %i = index.madd %g, %c256, %lid : index
+  %valid = index.cmp ult, %i, %vecs : index
+  scf.if %valid {
+    %ii = index.assume %i [range(%i, 0, 536870911), lt(%i, %vecs)] : index
+    %in = buffer.view %src[%z] : buffer -> view<[%vecs]x4xf32>
+    %out = buffer.view %dst[%z] : buffer -> view<[%out_vecs]x4xf16>
+    %row = index.div %ii, %cols : index
+    %col = index.rem %ii, %cols : index
+    %o = index.madd %row, %pitch, %col : index
+    %oo = index.assume %o [range(%o, 0, 536870911), lt(%o, %out_vecs)] : index
+    %v = vector.load %in[%ii, %c0] : view<[%vecs]x4xf32> -> vector<4xf32>
+    %h = vector.fptrunc %v : vector<4xf32> to vector<4xf16>
+    vector.store %h, %out[%oo, %c0] : vector<4xf16>, view<[%out_vecs]x4xf16>
+  }
+  kernel.return
+}
 kernel.def target(@ggml_wave32) export("ggml_q8_stage_bf16") @ggml_q8_stage_bf16(%vecs: index) {
   %c1 = index.constant 1 : index
   %c255 = index.constant 255 : index

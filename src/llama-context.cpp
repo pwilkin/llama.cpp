@@ -746,6 +746,14 @@ llama_context::llama_context(
                 }
             }
             cparams.mtp_readback = verifier_graphs_enabled && !is_draft && readback && std::strcmp(readback, "1") == 0;
+            if (cparams.mtp_readback && ggml_backend_get_device(backend_ptrs.front()) == model.devices[0].dev) {
+                // The rows, IDs and scores of a verification: the copy through the staging of the runtime takes 0.7 ms.
+                using reserve_fn = bool (*)(ggml_backend_t, size_t);
+                auto reserve = reinterpret_cast<reserve_fn>(ggml_backend_reg_get_proc_address(reg, "ggml_backend_hrx_reserve_readback"));
+                if (reserve) {
+                    reserve(backend_ptrs.front(), 4*model.hparams.n_embd_out()*sizeof(float) + 4096);
+                }
+            }
         }
 
         if (cparams.pipeline_parallel) {
@@ -1024,7 +1032,8 @@ void llama_context::sched_select_verifier(uint32_t width) {
         return;
     }
     // The three proposals use distinct input buffers and one HRX compute stream.
-    if (!chain || chain->step == 0 || width != (uint32_t) chain->step + 1) {
+    // A finished proposal graph queues behind the catch-up. process_ubatch waits if it cannot reuse the graph.
+    if (!chain || width != (uint32_t) chain->step + 1 || cache.submitted[width] > n_completed) {
         ggml_backend_sched_synchronize(sched.get());
     }
 
@@ -1048,6 +1057,10 @@ void llama_context::sched_select_verifier(uint32_t width) {
         }
     }
     ggml_backend_sched_set_eval_callback(sched.get(), cparams.cb_eval, cparams.cb_eval_user_data);
+}
+
+bool llama_context::graph_done() const {
+    return verifier_graphs && verifier_graphs->submitted[verifier_graphs->active_width] <= n_completed;
 }
 
 void llama_context::sched_clear_verifier() {
@@ -1247,6 +1260,7 @@ void llama_context::synchronize() {
         ggml_backend_sched_synchronize(sched.get());
     }
     own_idle = true;
+    n_completed = n_submitted;
     if (nextn_pending) {
         nextn_cached = nextn_pending;
         nextn_pending = 0;
@@ -2373,7 +2387,8 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         // the inputs may share memory with tensors of the previous graph: it must be done (see the reset above). A reused
         // graph too: on an integrated GPU the device reads host input buffers in place (no copy), so the previous ubatch
         // may still be reading the mask and positions this would overwrite
-        if ((!chain || !chain->step || !reused) && !skip_sync()) {
+        const bool queued = chain && reused && (chain->step || graph_done());
+        if (!queued && !skip_sync()) {
             ggml_backend_sched_synchronize(sched.get());
         }
 
@@ -2977,7 +2992,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp, bool greedy) {
     ggml_backend_t  state_backend = nullptr;
     if (state_src) {
         state_backend = backend_from_dev(state_src->h_nextn_dev_dev);
-        if (state_src->ev_h_nextn_written_recorded) {
+        // HRX has no command buffer timeout: the queue waits, and the host builds this graph while the target runs
+        const bool wait_queue = state_backend && strncmp(ggml_backend_dev_name(state_src->h_nextn_dev_dev), "HRX", 3) == 0;
+        if (state_src->ev_h_nextn_written_recorded && wait_queue) {
+            ggml_backend_event_wait(state_backend, state_src->ev_h_nextn_written.get());
+        } else if (state_src->ev_h_nextn_written_recorded) {
             ggml_backend_event_synchronize(state_src->ev_h_nextn_written.get());
         } else {
             state_src->synchronize();
@@ -4183,6 +4202,10 @@ ggml_status llama_context::graph_compute(
         ggml_backend_sched_set_async_inputs(sched.get(), async_inputs);
     }
     own_idle = false;
+    n_submitted++;
+    if (verifier_graphs) {
+        verifier_graphs->submitted[verifier_graphs->active_width] = n_submitted;
+    }
     if (spec_active && !spec_wait(spec_backend, spec_src_backend)) {
         return GGML_STATUS_FAILED;
     }
@@ -4396,6 +4419,10 @@ public:
 
     size_t n_bytes() override {
         return size_written;
+    }
+
+    bool has_tensors() const override {
+        return !winfos.empty();
     }
 
 private:
@@ -4652,6 +4679,10 @@ public:
 
     size_t n_bytes() override {
         return size_written;
+    }
+
+    bool has_tensors() const override {
+        return !winfos.empty();
     }
 
 private:
@@ -4912,7 +4943,12 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
         io->write(&io_magic, sizeof(io_magic));
         io->write(&seq_id, sizeof(seq_id));
 
-        return state_seq_write_data(*io, seq_id, flags);
+        const size_t res = state_seq_write_data(*io, seq_id, flags);
+        // io reads the tensors when it is destroyed. A state without tensors needs no wait: a draft can still compute
+        if (io->has_tensors()) {
+            synchronize();
+        }
+        return res;
     } catch (const std::exception & err) {
         LLAMA_LOG_ERROR("%s: error saving state: %s\n", __func__, err.what());
         return 0;
@@ -6138,8 +6174,6 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
 }
 
 size_t llama_state_seq_get_data_ext(llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags) {
-    ctx->synchronize();
-
     return ctx->state_seq_get_data(seq_id, dst, size, flags);
 }
 size_t llama_state_seq_set_data_ext(llama_context * ctx, const uint8_t * src, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags) {

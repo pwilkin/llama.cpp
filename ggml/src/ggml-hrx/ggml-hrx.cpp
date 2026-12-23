@@ -142,11 +142,19 @@ static void ggml_backend_hrx_buffer_memset_tensor(ggml_backend_buffer_t buffer, 
     // speculative step frees KV cells in every layer, and a host wait for each fill cost several ms for each step.
     ggml_hrx_device_context * dev = ctx->dev;
     std::lock_guard<std::mutex> lock(dev->buffer_mutex);
+    for (const auto & graph : dev->graph_points) {
+        if (!GGML_HRX_CHECK(hrx_stream_wait_on(dev->buffer_stream, graph.second))) {
+            GGML_ABORT("%s: HRX buffer fill failed", __func__);
+        }
+    }
+    dev->graph_points.clear();
     if (!GGML_HRX_CHECK(hrx_stream_fill_buffer(dev->buffer_stream, ctx->buffer, dst, size, &value, sizeof(value)))) {
         GGML_ABORT("%s: HRX buffer fill failed", __func__);
     }
     dev->upload_pending = true;
 }
+
+static void ggml_hrx_host_write(uint8_t * dst, const void * src, size_t size);
 
 static void ggml_backend_hrx_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data,
                                                size_t offset, size_t size) {
@@ -168,6 +176,14 @@ static void ggml_backend_hrx_buffer_set_tensor(ggml_backend_buffer_t buffer, ggm
             }
         }
         dev->upload_pending = true;
+        return;
+    }
+    if (dev->tune->host_copy && ctx->host != nullptr) {
+        // Earlier fills and uploads in buffer_stream must not overwrite the new data.
+        if (!ggml_hrx_finish_uploads(dev)) {
+            GGML_ABORT("%s: HRX upload failed", __func__);
+        }
+        ggml_hrx_host_write(ctx->host + dst, data, size);
         return;
     }
     if (!ggml_hrx_finish_uploads(dev) || !GGML_HRX_CHECK(hrx_synchronous_h2d(dev->transfer_queue, data, ctx->buffer, dst, size))) {
@@ -248,6 +264,10 @@ static void ggml_hrx_host_copy_run(const std::vector<ggml_hrx_host_copy> & copie
     for (auto & t : threads) {
         t.join();
     }
+}
+
+static void ggml_hrx_host_write(uint8_t * dst, const void * src, size_t size) {
+    ggml_hrx_host_copy_run({ { dst, (const uint8_t *) src, size } }, false);
 }
 
 // A state save or restore moves many small ranges. The stream queues all copies, then the host waits one time.
@@ -653,7 +673,7 @@ bool ggml_hrx_dispatch(ggml_backend_hrx_context * ctx, ggml_hrx_kernel * kernel,
         // A binding is written if it overlaps the node output, a declared write or the scratch.
         std::vector<bool> written(refs.size());
         for (size_t k = 0; k < refs.size(); ++k) {
-            bool w = buffers[k] == &ctx->scratch_tensor || ggml_hrx_ref_overlaps(refs[k], ctx->cur_node);
+            bool w = buffers[k] == &ctx->scratch.tensor || ggml_hrx_ref_overlaps(refs[k], ctx->cur_node);
             if (ctx->dispatch_writes != nullptr) {
                 for (const ggml_tensor * t : *ctx->dispatch_writes) {
                     w = w || ggml_hrx_ref_overlaps(refs[k], t);
@@ -668,16 +688,16 @@ bool ggml_hrx_dispatch(ggml_backend_hrx_context * ctx, ggml_hrx_kernel * kernel,
                                               constants.data(), constants.size(), refs.data(), refs.size(), 0));
 }
 
-const ggml_tensor * ggml_hrx_scratch(ggml_backend_hrx_context * ctx, size_t size) {
-    if (ctx->scratch.empty() || ggml_backend_buffer_get_size(ctx->scratch.back()) < size) {
+const ggml_tensor * ggml_hrx_stage::get(ggml_backend_hrx_context * ctx, size_t size) {
+    if (buffers.empty() || ggml_backend_buffer_get_size(buffers.back()) < size) {
         // Dispatches in flight can use the old buffer. The context frees it at the end.
-        size = std::max(size, 2 * (ctx->scratch.empty() ? 0 : ggml_backend_buffer_get_size(ctx->scratch.back())));
+        size = std::max(size, 2 * (buffers.empty() ? 0 : ggml_backend_buffer_get_size(buffers.back())));
         ggml_backend_buffer_t buffer = ggml_backend_buft_alloc_buffer(&ctx->device->buft, size);
         if (buffer == nullptr) {
             return nullptr;
         }
-        ctx->scratch.push_back(buffer);
-        ggml_tensor & t = ctx->scratch_tensor;
+        buffers.push_back(buffer);
+        ggml_tensor & t = tensor;
         t               = {};
         t.type          = GGML_TYPE_I8;
         t.buffer        = buffer;
@@ -687,7 +707,11 @@ const ggml_tensor * ggml_hrx_scratch(ggml_backend_hrx_context * ctx, size_t size
         t.nb[0]         = 1;
         t.nb[1] = t.nb[2] = t.nb[3] = size;
     }
-    return &ctx->scratch_tensor;
+    return &tensor;
+}
+
+const ggml_tensor * ggml_hrx_scratch(ggml_backend_hrx_context * ctx, size_t size) {
+    return ctx->scratch.get(ctx, size);
 }
 
 static ggml_guid_t ggml_backend_hrx_guid() {
@@ -770,6 +794,10 @@ static void ggml_backend_hrx_free(ggml_backend_t backend) {
             ctx->device->shared_stream = nullptr;
         }
     }
+    {
+        std::lock_guard<std::mutex> lock(ctx->device->buffer_mutex);
+        ctx->device->graph_points.erase(ctx->stream);
+    }
     hrx_stream_release(ctx->stream);
     ggml_hrx_readback_release(ctx);
     for (auto & kv : ctx->graphs) {
@@ -785,8 +813,10 @@ static void ggml_backend_hrx_free(ggml_backend_t backend) {
     if (ctx->hc_sync != nullptr) {
         ggml_backend_buffer_free(ctx->hc_sync);
     }
-    for (ggml_backend_buffer_t buffer : ctx->scratch) {
-        ggml_backend_buffer_free(buffer);
+    for (auto * stage : { &ctx->scratch, &ctx->proj_stage, &ctx->out_stage, &ctx->v_stage }) {
+        for (ggml_backend_buffer_t buffer : stage->buffers) {
+            ggml_backend_buffer_free(buffer);
+        }
     }
     delete ctx;
     delete backend;
@@ -796,8 +826,14 @@ static void ggml_backend_hrx_synchronize(ggml_backend_t backend) {
     ggml_hrx_stream_finish((ggml_backend_hrx_context *) backend->context);
 }
 
-// Make the backend stream wait for the uploads recorded in buffer_stream.
+// Make the backend stream wait for its events and for the uploads recorded in buffer_stream.
 static bool ggml_hrx_wait_uploads(ggml_backend_hrx_context * ctx) {
+    for (hrx_event_t event : ctx->event_waits) {
+        if (!GGML_HRX_CHECK(hrx_stream_wait_event(ctx->stream, event))) {
+            return false;
+        }
+    }
+    ctx->event_waits.clear();
     ggml_hrx_device_context * dev = ctx->device;
     hrx_timeline_point_t      point;
     {
@@ -847,7 +883,8 @@ static void ggml_backend_hrx_get_tensor_async(ggml_backend_t backend, const ggml
     if (!ggml_hrx_wait_uploads(ctx)) {
         GGML_ABORT("%s: HRX download failed", __func__);
     }
-    if ((ctx->device->tune->mapped_readback || ctx->readback) && ggml_hrx_readback_reserve(ctx, size)) {
+    // A reserved buffer does not grow for large outputs.
+    if ((ctx->device->tune->mapped_readback || (ctx->readback && size <= ctx->readback_size)) && ggml_hrx_readback_reserve(ctx, size)) {
         const size_t dst = ctx->readback_used;
         if (!GGML_HRX_CHECK(hrx_stream_copy_buffer(ctx->stream, bctx->buffer, src, ctx->readback, dst, size))) {
             GGML_ABORT("%s: HRX download failed", __func__);
@@ -887,12 +924,15 @@ static void ggml_backend_hrx_event_record(ggml_backend_t backend, ggml_backend_e
     if (!ctx->readback_copies.empty()) {
         ggml_hrx_stream_finish(ctx);
     }
+    GGML_ASSERT(ggml_hrx_wait_uploads(ctx));
     GGML_HRX_CHECK(hrx_event_record((hrx_event_t) event->context, ctx->stream));
 }
 
+// The next work records the wait. A synchronize before that work does not wait for the event, so the host can write the
+// inputs of the next graph while another context still computes.
 static void ggml_backend_hrx_event_wait(ggml_backend_t backend, ggml_backend_event_t event) {
     auto * ctx = (ggml_backend_hrx_context *) backend->context;
-    GGML_HRX_CHECK(hrx_stream_wait_event(ctx->stream, (hrx_event_t) event->context));
+    ctx->event_waits.push_back((hrx_event_t) event->context);
 }
 
 // GGML_OP_CUSTOM whose userdata starts with this tag: the Qwen4 PLE n-gram rows of a verify batch with device draft
@@ -1087,6 +1127,8 @@ static bool ggml_hrx_run_nodes(ggml_backend_hrx_context * ctx, const ggml_cgraph
     if (ggml_hrx_npu_plan(ctx, cgraph) && capture) {
         ggml_hrx_npu_record_begin(ctx);
     }
+    ctx->proj_stage_src = nullptr;
+    ctx->v_stage_src    = nullptr;
     ggml_hrx_fuse_plan(ctx, cgraph);
     ggml_hrx_autofuse_plan(ctx, cgraph);
     for (int i = 0; i < cgraph->n_nodes; i++) {
@@ -1302,9 +1344,12 @@ static enum ggml_status ggml_backend_hrx_graph_compute(ggml_backend_t backend, g
     }
 
     // synchronize waits for the graph.
-    if (!GGML_HRX_CHECK(hrx_stream_flush(ctx->stream))) {
+    hrx_timeline_point_t point;
+    if (!GGML_HRX_CHECK(hrx_stream_flush(ctx->stream)) || !GGML_HRX_CHECK(hrx_stream_get_timeline_position(ctx->stream, &point))) {
         return GGML_STATUS_FAILED;
     }
+    std::lock_guard<std::mutex> lock(ctx->device->buffer_mutex);
+    ctx->device->graph_points[ctx->stream] = point;
     return GGML_STATUS_SUCCESS;
 }
 

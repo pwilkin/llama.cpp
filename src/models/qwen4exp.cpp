@@ -3553,7 +3553,7 @@ void llm_graph_input_ple::set_input(const llama_ubatch * ubatch) {
             const ggml_tensor * tab = pmodel.per_layer_tok_embd;
             GGML_ASSERT(tab && tab->data && (pmodel.ple_exl3_bias ? tab->type == GGML_TYPE_I16 : tab->ne[0] == dim));
         }
-        embd_buf.resize(idx.size() * (size_t) dim);
+        const size_t tok_bytes = (size_t) n_heads * dim * sizeof(float);
 
         // the rows of this ubatch were gathered ahead of time on the context's worker thread (prefetch_begin);
         // a token's rows are taken from the ring only when its indices match the ones just computed from the cache,
@@ -3564,7 +3564,10 @@ void llm_graph_input_ple::set_input(const llama_ubatch * ubatch) {
         if (async && async->active()) {
             const int64_t t0 = ggml_time_us();
             std::vector<uint8_t> miss;
-            const int64_t hits = async->consume(idx.data(), n_tokens, embd_buf.data(), miss);
+            const int64_t hits = async->consume(idx.data(), n_tokens, [&](const float * src, int64_t i0, int64_t n) {
+                const size_t offs = i0 * tok_bytes, size = n * tok_bytes, src_offs = 0;
+                ggml_backend_tensor_set_n(&embd, src, &offs, &size, &src_offs, 1);
+            }, miss);
             const int64_t t1 = ggml_time_us();
             if (hits < n_tokens) {
                 std::vector<int32_t> idx_m;
@@ -3579,8 +3582,7 @@ void llm_graph_input_ple::set_input(const llama_ubatch * ubatch) {
                 std::vector<float> tmp(idx_m.size() * (size_t) dim);
                 qwen4exp_ple_gather_sync(pmodel, idx_m.data(), idx_m.size(), tmp.data());
                 for (size_t k = 0; k < tok_m.size(); ++k) {
-                    memcpy(embd_buf.data() + (size_t) tok_m[k] * n_heads * dim, tmp.data() + k * (size_t) n_heads * dim,
-                           (size_t) n_heads * dim * sizeof(float));
+                    ggml_backend_tensor_set(embd, tmp.data() + k * (size_t) n_heads * dim, tok_m[k] * tok_bytes, tok_bytes);
                 }
             }
             const int64_t t2 = ggml_time_us();
@@ -3590,17 +3592,19 @@ void llm_graph_input_ple::set_input(const llama_ubatch * ubatch) {
             }
             if (check) {
                 // LLAMA_PLE_ASYNC_CHECK=1: gather the whole ubatch synchronously as well and compare the bytes
-                std::vector<float> ref(embd_buf.size());
+                std::vector<float> ref(idx.size() * (size_t) dim), got(ref.size());
+                ggml_backend_tensor_get(embd, got.data(), 0, got.size() * sizeof(float));
                 qwen4exp_ple_gather_sync(pmodel, idx.data(), idx.size(), ref.data());
-                const bool same = memcmp(ref.data(), embd_buf.data(), ref.size() * sizeof(float)) == 0;
+                const bool same = memcmp(ref.data(), got.data(), ref.size() * sizeof(float)) == 0;
                 LLAMA_LOG_INFO("ple_async check: ubatch %" PRId64 " tokens, %" PRId64 " from the ring: bytes %s the synchronous gather\n",
                         n_tokens, hits, same ? "IDENTICAL to" : "DIFFER from");
                 GGML_ASSERT(same && "ple_async: ring rows differ from the synchronous gather");
             }
         } else {
+            embd_buf.resize(idx.size() * (size_t) dim);
             qwen4exp_ple_gather_sync(pmodel, idx.data(), idx.size(), embd_buf.data());
+            ggml_backend_tensor_set(embd, embd_buf.data(), 0, embd_buf.size() * sizeof(float));
         }
-        ggml_backend_tensor_set(embd, embd_buf.data(), 0, embd_buf.size() * sizeof(float));
         return;
     }
 

@@ -494,10 +494,14 @@ private:
     struct verifier_graph_cache {
         static constexpr uint32_t max_width = 4;
         std::array<verifier_graph_slot, max_width + 1> parked;
+        std::array<uint64_t, max_width + 1> submitted {}; // n_submitted at the last graph of each width
         uint32_t active_width = 0;
     };
     std::unique_ptr<verifier_graph_cache> verifier_graphs;
     bool verifier_graphs_enabled = false;
+    uint64_t n_submitted = 0; // graphs sent to the backends
+    uint64_t n_completed = 0; // n_submitted at the last synchronize()
+    bool graph_done() const;  // the last run of the active graph is complete
     struct draft_chain {
         bool invalidated = false;
         int step = 0;

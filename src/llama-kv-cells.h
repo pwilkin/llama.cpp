@@ -316,7 +316,42 @@ public:
 
         uint32_t res = size();
 
-        const auto & sp = seq_pos[seq_id];
+        auto & sp = seq_pos[seq_id];
+
+        // the whole sequence: drop the sorted sets at once
+        if (!sp.empty() && sp.begin()->first >= p0 && sp.rbegin()->first < p1) {
+            std::vector<uint32_t> empty;
+            empty.reserve(sp.size());
+            for (const auto & e : sp) {
+                const uint32_t i = e.second;
+                assert(seq[i].test(seq_id));
+                seq[i].reset(seq_id);
+                seq_bits[seq_id][i/64] &= ~(1ull << (i%64));
+                if (seq[i].none()) {
+                    pos[i] = -1;
+                    ext[i].reset();
+                    shift[i] = 0;
+                    empty.push_back(i);
+                }
+            }
+            sp.clear();
+            if (empty.size() == used.size()) {
+                used.clear();
+            } else {
+                for (const uint32_t i : empty) {
+                    used.erase(i);
+                }
+            }
+            std::sort(empty.begin(), empty.end());
+            if (!empty.empty()) {
+                res = empty.front();
+            }
+            if (freed) {
+                *freed = std::move(empty);
+            }
+            return res;
+        }
+
         for (auto it = sp.lower_bound({ p0, 0 }); it != sp.end() && it->first < p1; ) {
             const uint32_t i = it->second;
             ++it; // advance first: seq_rm(i, seq_id) erases this entry from sp

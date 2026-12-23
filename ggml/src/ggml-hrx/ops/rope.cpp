@@ -124,45 +124,45 @@ bool ggml_hrx_op_rope(ggml_backend_hrx_context * ctx, const ggml_tensor * node) 
         { src, pos, ff_buf, node });
 }
 
-int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
+bool ggml_hrx_qsa_norm_rotate_match(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, ggml_hrx_qsa_norm_rotate & mt) {
     const ggml_tensor * norm = g->nodes[i];
     if (norm->op != GGML_OP_RMS_NORM || norm->ne[0] != 256 || norm->ne[3] != 1 ||
         (norm->ne[1] != 2 && norm->ne[1] != 16) || norm->ne[2] < 1 || norm->ne[2] > 32768 ||
         std::strcmp(ctx->device->arch->name, "gfx1151") != 0 ||
         ctx->device->tune->rms_norm_rows_max < 256 || ctx->device->tune->rms_norm_lanes_max != 64 ||
         !ggml_hrx_only_used_by(g, norm, 1)) {
-        return -1;
+        return false;
     }
     const char * mode = std::getenv("GGML_HRX_QSA_NORM_ROTATE");
     if (!mode || std::strcmp(mode, "1") != 0 || !ggml_hrx_supports_rms_norm(ctx->device, norm)) {
-        return -1;
+        return false;
     }
     const int j = ggml_hrx_next_node(g, i);
     if (j < 0 || j-i > 3) {
-        return -1;
+        return false;
     }
     const ggml_tensor * mul = g->nodes[j];
     if (mul->op != GGML_OP_MUL || mul->src[0] != norm || !ggml_hrx_only_used_by(g, mul, 1) ||
         mul->type != GGML_TYPE_F32 || !ggml_are_same_shape(mul, norm)) {
-        return -1;
+        return false;
     }
     const ggml_tensor * weight = mul->src[1];
     if (weight->type != GGML_TYPE_F32 || ggml_nelements(weight) != 256 || weight->ne[0] != 256 ||
         !ggml_is_contiguous(weight)) {
-        return -1;
+        return false;
     }
     const int k = ggml_hrx_next_node(g, j);
     if (k < 0 || k-j > 3) {
-        return -1;
+        return false;
     }
     const ggml_tensor * rope = g->nodes[k];
     if (rope->op != GGML_OP_ROPE || rope->src[0] != mul || rope->src[2] != nullptr ||
         !ggml_hrx_supports_rope(ctx->device, rope) || !ggml_are_same_shape(rope, norm) || !ggml_is_contiguous(rope)) {
-        return -1;
+        return false;
     }
     const int32_t * p = rope->op_params;
     if (p[1] != 64 || p[2] != GGML_ROPE_TYPE_IMROPE || p[15] != 0) {
-        return -1;
+        return false;
     }
     const ggml_tensor * src = norm->src[0];
     const ggml_tensor * pos = rope->src[1];
@@ -171,7 +171,7 @@ int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgr
     int64_t xs[GGML_MAX_DIMS];
     if (!ggml_hrx_elem_strides(src, xs) || xs[0] != 1 || (xs[1] != 256 && xs[1] != 512) ||
         xs[2] != xs[1] * heads || pos->ne[0] != 4*tokens) {
-        return -1;
+        return false;
     }
 
     const ggml_tensor * dst = rope;
@@ -181,7 +181,7 @@ int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgr
     if (heads == 2) {
         const int n = ggml_hrx_next_node(g, k);
         if (n < 0 || n-k > 3 || !ggml_hrx_only_used_by(g, rope, 1)) {
-            return -1;
+            return false;
         }
         dst = g->nodes[n];
         const int marker = ggml_get_op_params_i32(dst, GGML_SET_ROWS_HRX_Q8_CACHE_PARAM);
@@ -189,7 +189,7 @@ int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgr
         if (dst->op != GGML_OP_SET_ROWS || (marker != 2 && marker != 0) ||
             dst->type != GGML_TYPE_F16 || dst->ne[0] != 512 || dst->ne[2] != 1 || dst->ne[3] != 1 ||
             !ggml_is_contiguous(dst) || ggml_nbytes(dst) / 2 >= INT_MAX) {
-            return -1;
+            return false;
         }
         cache = marker == 2 ? 1 : 2;
         const ggml_tensor * flat = dst->src[0];
@@ -198,16 +198,9 @@ int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgr
             !ggml_is_contiguous(flat) || !ggml_hrx_only_used_by(g, flat, 1) ||
             ids->type != GGML_TYPE_I64 || !ggml_is_contiguous(ids) ||
             ids->ne[0] != tokens || ggml_nelements(ids) != tokens) {
-            return -1;
+            return false;
         }
         last = n;
-    }
-    if (absorbed != nullptr) {
-        return last;
-    }
-    if (ggml_hrx_overlap(src, dst) || ggml_hrx_overlap(weight, dst) ||
-        ggml_hrx_overlap(pos, dst) || ggml_hrx_overlap(ids, dst)) {
-        return -1;
     }
 
     float eps, freq_base, freq_scale, ext_factor, attn_factor, beta_fast, beta_slow;
@@ -226,30 +219,47 @@ int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgr
         mscale *= 1.0f + 0.1f * logf(1.0f / freq_scale);
     }
 
+    mt = { src, weight, pos, ids, dst, rope, heads, tokens, xs[1], xs[2], cache, last,
+           { ggml_hrx_rope_float_bits(eps), ggml_hrx_rope_float_bits(log2_theta_scale), ggml_hrx_rope_float_bits(freq_scale),
+             ggml_hrx_rope_float_bits(ext_factor), ggml_hrx_rope_float_bits(corr_dims[0]), ggml_hrx_rope_float_bits(corr_dims[1]),
+             ggml_hrx_rope_float_bits(mscale), p[11], p[12], p[13], p[14] } };
+    return true;
+}
+
+int ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
+    ggml_hrx_qsa_norm_rotate mt;
+    if (!ggml_hrx_qsa_norm_rotate_match(ctx, g, i, mt)) {
+        return -1;
+    }
+    if (absorbed != nullptr) {
+        return mt.last;
+    }
+    if (ggml_hrx_overlap(mt.src, mt.dst) || ggml_hrx_overlap(mt.weight, mt.dst) ||
+        ggml_hrx_overlap(mt.pos, mt.dst) || ggml_hrx_overlap(mt.ids, mt.dst)) {
+        return -1;
+    }
+
     ggml_hrx_kernel_desc desc;
     desc.file   = "rope/qsa_norm_rotate.loom";
     desc.symbol = "ggml_qsa_norm_rotate";
     desc.libs   = { "motifs/reduce.loom" };
-    desc.config = { { "ggml.rope.mrope", "2" }, { "ggml.qsa.norm_rope.cache", std::to_string(cache) } };
+    desc.config = { { "ggml.rope.mrope", "2" }, { "ggml.qsa.norm_rope.cache", std::to_string(mt.cache) } };
     ggml_hrx_kernel * kernel = ggml_hrx_get_kernel(ctx->device, desc);
     if (!kernel) {
         return -1;
     }
-    std::vector<const ggml_tensor *> writes = { dst };
-    if (cache == 2) {
-        writes.insert(writes.begin(), rope);
+    std::vector<const ggml_tensor *> writes = { mt.dst };
+    if (mt.cache == 2) {
+        writes.insert(writes.begin(), mt.rope);
     }
     const auto * old_writes = ctx->dispatch_writes;
     ctx->dispatch_writes = &writes;
-    const int64_t rows = heads * tokens;
-    const bool ok = ggml_hrx_dispatch(ctx, kernel, { (rows+3)/4 },
-        { rows, heads, tokens, xs[1], xs[2], (int64_t) (ggml_nbytes(src) / sizeof(float)),
-          (int64_t) (ggml_nbytes(dst) / (cache ? sizeof(ggml_fp16_t) : sizeof(float))), cache ? dst->ne[1] : 1,
-          (int64_t) (ggml_nbytes(rope) / sizeof(float)), ggml_nelements(pos), ggml_hrx_rope_float_bits(eps),
-          ggml_hrx_rope_float_bits(log2_theta_scale), ggml_hrx_rope_float_bits(freq_scale),
-          ggml_hrx_rope_float_bits(ext_factor), ggml_hrx_rope_float_bits(corr_dims[0]),
-          ggml_hrx_rope_float_bits(corr_dims[1]), ggml_hrx_rope_float_bits(mscale), p[11], p[12], p[13], p[14] },
-        { src, weight, pos, ids, dst, rope });
+    const int64_t rows = mt.heads * mt.tokens;
+    std::vector<int64_t> args = { rows, mt.heads, mt.tokens, mt.s1, mt.s2, (int64_t) (ggml_nbytes(mt.src) / sizeof(float)),
+        (int64_t) (ggml_nbytes(mt.dst) / (mt.cache ? sizeof(ggml_fp16_t) : sizeof(float))), mt.cache ? mt.dst->ne[1] : 1,
+        (int64_t) (ggml_nbytes(mt.rope) / sizeof(float)), ggml_nelements(mt.pos) };
+    args.insert(args.end(), mt.params.begin(), mt.params.end());
+    const bool ok = ggml_hrx_dispatch(ctx, kernel, { (rows+3)/4 }, args, { mt.src, mt.weight, mt.pos, mt.ids, mt.dst, mt.rope });
     ctx->dispatch_writes = old_writes;
-    return ok ? last : -1;
+    return ok ? mt.last : -1;
 }

@@ -64,7 +64,7 @@ void llama_ple_async::worker_main() {
     cv.notify_all();
 }
 
-int64_t llama_ple_async::consume(const int32_t * idx, int64_t n, float * dst, std::vector<uint8_t> & miss) {
+int64_t llama_ple_async::consume(const int32_t * idx, int64_t n, const store_fn & store, std::vector<uint8_t> & miss) {
     miss.assign((size_t) n, 1);
     if (!running) {
         return 0;
@@ -81,9 +81,15 @@ int64_t llama_ple_async::consume(const int32_t * idx, int64_t n, float * dst, st
     }
     st_wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-    const size_t  tok_bytes = (size_t) n_heads * dim * sizeof(float);
-
     int64_t hits = 0;
+    int64_t i0   = 0;   // first token of the open run, contiguous in the ring
+    int64_t len  = 0;
+    auto flush = [&]() {
+        if (len > 0) {
+            store(ring.data() + (size_t) ((c0 + i0) % cap) * n_heads * dim, i0, len);
+        }
+        len = 0;
+    };
     for (int64_t i = 0; i < n; ++i) {
         const int64_t t = c0 + i;
         if (t >= avail) {
@@ -93,10 +99,15 @@ int64_t llama_ple_async::consume(const int32_t * idx, int64_t n, float * dst, st
         if (truth[0] < 0 || memcmp(truth, idx + i * n_heads, (size_t) n_heads * sizeof(int32_t)) != 0) {
             continue;
         }
-        memcpy(dst + (size_t) i * n_heads * dim, ring.data() + (size_t) (t % cap) * n_heads * dim, tok_bytes);
+        if (len == 0 || i0 + len != i || t % cap == 0) {
+            flush();
+            i0 = i;
+        }
+        len++;
         miss[(size_t) i] = 0;
         hits++;
     }
+    flush();
     {
         std::lock_guard<std::mutex> lk(mtx);
         consumed = c0 + n;

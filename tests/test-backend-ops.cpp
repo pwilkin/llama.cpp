@@ -15159,6 +15159,88 @@ struct test_qsa_prefill : public test_case {
     }
 };
 
+// A Qwen4-35B-A3B sparse attention layer as qwen4exp.cpp builds it: Q8_0 projections, norms, rotation, cache stores, strips of
+// 4096 queries that each store their V rows first, the output gate and the output projection.
+struct test_qsa_layer : public test_case {
+    const int tokens, keys;
+    ggml_tensor * pos = nullptr, * slots = nullptr, * mask = nullptr, * ids = nullptr;
+
+    test_qsa_layer(int tokens, int keys) : tokens(tokens), keys(keys) {}
+    std::string op_desc(ggml_tensor *) override { return "QSA_LAYER"; }
+    std::string vars() override { return VARS_TO_STR2(tokens, keys); }
+    bool run_whole_graph() override { return true; }
+    double max_nmse_err() override { return 5e-4; }
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        const int d = 256, heads = 16, embd = 2048, strip = 4096;
+        auto * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, embd, tokens);
+        auto weight = [&](int in, int out) { return ggml_new_tensor_2d(ctx, GGML_TYPE_Q8_0, in, out); };
+        auto * wq = weight(embd, 2 * d * heads), * wk = weight(embd, 2 * d), * wv = weight(embd, 2 * d), * wo = weight(d * heads, embd);
+        auto * cache_k = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, 2 * d, keys);
+        auto * cache_v = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, 2 * d, keys);
+        pos   = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 4 * tokens);
+        slots = ggml_new_tensor_1d(ctx, GGML_TYPE_I64, tokens);
+        mask  = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, keys, tokens);
+        ids   = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 200, tokens);
+        auto expand = [&](ggml_tensor * t) { if (gf) { ggml_build_forward_expand(gf, t); } return t; };
+        auto rotate = [&](ggml_tensor * t) {
+            int sections[4] = { 11, 11, 10, 0 };
+            t = ggml_mul(ctx, ggml_rms_norm(ctx, t, 1e-6f), ggml_new_tensor_1d(ctx, GGML_TYPE_F32, d));
+            return ggml_rope_multi(ctx, t, pos, nullptr, 64, sections, GGML_ROPE_TYPE_IMROPE, 262144, 10000000.0f, 1.0f, 0.0f, 1.0f, 32.0f, 1.0f);
+        };
+        auto rows = [&](ggml_tensor * t, int first, int n) { return ggml_view_2d(ctx, t, t->ne[0], n, t->nb[1], first * t->nb[1]); };
+        auto store = [&](ggml_tensor * cache, ggml_tensor * t, int first, int n, int marker) {
+            auto * st = ggml_set_rows(ctx, cache, ggml_view_2d(ctx, t, 2 * d, n, t->nb[2], 0), ggml_view_1d(ctx, slots, n, first * slots->nb[0]));
+            st->op_params[GGML_SET_ROWS_HRX_Q8_CACHE_PARAM] = marker;
+            return expand(st);
+        };
+        auto * qg = ggml_mul_mat(ctx, wq, x);
+        auto * q = expand(rotate(ggml_view_3d(ctx, qg, d, heads, tokens, 2 * d * qg->nb[0], qg->nb[1], 0)));
+        store(cache_k, rotate(ggml_reshape_3d(ctx, ggml_mul_mat(ctx, wk, x), d, 2, tokens)), 0, tokens, 2);
+        auto cells = [&](ggml_tensor * t) { return ggml_permute(ctx, ggml_view_3d(ctx, t, d, 2, keys, d * t->nb[0], t->nb[1], 0), 0, 2, 1, 3); };
+        q = ggml_permute(ctx, q, 0, 2, 1, 3);
+        auto * k = cells(cache_k), * v = cells(cache_v);
+        ggml_tensor * out = nullptr;
+        for (int first = 0; first < tokens; first += strip) {
+            const int n = std::min(strip, tokens - first);
+            store(cache_v, ggml_reshape_3d(ctx, ggml_mul_mat(ctx, wv, rows(x, first, n)), d, 2, n), first, n, 1);
+            auto * part = ggml_flash_attn_ext(ctx, ggml_view_3d(ctx, q, d, n, heads, q->nb[1], q->nb[2], first * q->nb[1]), k, v,
+                                              rows(mask, first, n), 1.0f / 16, 0.0f, 0.0f);
+            ggml_flash_attn_ext_add_top_k(part, rows(ids, first, n), 0);
+            ggml_prec_set_acc(part, GGML_PREC_F32);
+            part->op_params[GGML_FLASH_ATTN_EXT_HRX_QSA_PARAM] = GGML_FLASH_ATTN_EXT_HRX_QSA_MARKER;
+            part = ggml_reshape_2d(ctx, expand(part), d * heads, n);
+            out = out ? ggml_concat(ctx, out, part, 1) : part;
+        }
+        auto * gate = ggml_cont_2d(ctx, ggml_view_3d(ctx, qg, d, heads, tokens, 2 * d * qg->nb[0], qg->nb[1], d * qg->nb[0]), d * heads, tokens);
+        return ggml_mul_mat(ctx, wo, ggml_mul(ctx, out, ggml_sigmoid(ctx, gate)));
+    }
+
+    void initialize_tensors(ggml_context * ctx) override {
+        for (auto * t = ggml_get_first_tensor(ctx); t; t = ggml_get_next_tensor(ctx, t)) {
+            if (t->op == GGML_OP_NONE && t != pos && t != slots && t != mask && t != ids) {
+                init_tensor_uniform(t);
+            }
+        }
+        std::vector<int32_t> p(4 * tokens), picks(ggml_nelements(ids), -1);
+        std::vector<int64_t> rows(tokens);
+        std::vector<ggml_fp16_t> m(ggml_nelements(mask), ggml_fp32_to_fp16(-INFINITY));
+        for (int i = 0; i < tokens; ++i) {
+            rows[i] = i;
+            std::fill_n(m.begin() + (size_t) i * keys, i + 1, ggml_fp32_to_fp16(0.0f));
+            for (int c = 0; c < 4; ++c) { p[c * tokens + i] = i; }
+            // own cell, then cells before it at a distance that differs between the queries of a group
+            for (int j = 0, cell = i; j < ids->ne[0] && cell >= 0; ++j, cell -= 1 + (j * 7 + i) % 40) {
+                picks[i * ids->ne[0] + j] = cell;
+            }
+        }
+        ggml_backend_tensor_set(pos, p.data(), 0, ggml_nbytes(pos));
+        ggml_backend_tensor_set(slots, rows.data(), 0, ggml_nbytes(slots));
+        ggml_backend_tensor_set(ids, picks.data(), 0, ggml_nbytes(ids));
+        ggml_backend_tensor_set(mask, m.data(), 0, ggml_nbytes(mask));
+    }
+};
+
 struct test_qsa_decode_gate : public test_qsa_prefill {
     test_qsa_decode_gate(int queries, int keys, bool poison = false) : test_qsa_prefill(queries, keys, 2051, true, poison, 1, 8) {}
     std::string op_desc(ggml_tensor *) override { return "QSA_DECODE_GATE"; }
@@ -17347,6 +17429,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         test_cases.emplace_back(new test_attn_gate_rows(tokens, true));
         if (tokens >= 8192) {
             test_cases.emplace_back(new test_attn_gate_rows(tokens, true, true));
+        }
+    }
+    if (hrx) {
+        for (auto [tokens, keys] : { std::pair{512, 2048}, {4352, 4352}, {8703, 8960} }) {
+            test_cases.emplace_back(new test_qsa_layer(tokens, keys));
         }
     }
     for (int tokens : {4352, 7000, 15099}) {

@@ -9611,7 +9611,9 @@ static void ggml_compute_forward_flash_attn_ext_f16(
                                 kv_is_f32_or_f16 &&
                                 k->type == v->type &&
                                 neq1 >= Q_TILE_SZ &&
-                                (!dst->src[6] || dst->src[3]));
+                                (!dst->src[6] || dst->src[3]) &&
+                                // here the mask does not hold the selection
+                                ggml_get_op_params_i32(dst, GGML_FLASH_ATTN_EXT_HRX_QSA_PARAM) != GGML_FLASH_ATTN_EXT_HRX_QSA_MARKER);
 #if defined(GGML_SIMD) && !defined(__x86_64__) && !defined(_M_X64)
 #if defined(__ARM_FEATURE_SVE)
         const int64_t f32_epr = svcntw();
@@ -9640,7 +9642,6 @@ static void ggml_compute_forward_flash_attn_ext_f16(
 void ggml_compute_forward_flash_attn_ext(
         const ggml_compute_params * params,
         ggml_tensor * dst) {
-    GGML_ASSERT(ggml_get_op_params_i32(dst, GGML_FLASH_ATTN_EXT_HRX_QSA_PARAM) != GGML_FLASH_ATTN_EXT_HRX_QSA_MARKER);
     switch (ggml_prec_get_acc(dst)) {
         case GGML_PREC_UNDEFINED:
         case GGML_PREC_F32:

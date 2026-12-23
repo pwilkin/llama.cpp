@@ -262,6 +262,9 @@ static ggml_hrx_kernel * ggml_hrx_attn_proj(ggml_backend_hrx_context * ctx, cons
         ggml_hrx_offset(mm) % 16) {
         return nullptr;
     }
+    if (ggml_hrx_qsa_proj_on(ctx, 8)) {
+        return ggml_hrx_qsa_proj_out_kernel(ctx);
+    }
     ggml_hrx_kernel_desc desc;
     desc.file = "matmul/mul_mat_q8_staged.loom";
     desc.symbol = "ggml_mul_mat_q8_bf16_k64";
@@ -304,6 +307,19 @@ static bool ggml_hrx_attn_gate_strips(const ggml_cgraph * g, const ggml_tensor *
            ggml_hrx_attn_gate_strips(g, x->src[0], pos, cont, parts, joins);
 }
 
+// Rows of 8192 bytes share cache sets. gfx1151: the output projection reads them faster with a gap of 128 bytes.
+static int64_t ggml_hrx_attn_stage_pitch(const ggml_backend_hrx_context * ctx, int64_t e) {
+    return ggml_hrx_qsa_proj_on(ctx, 8) ? e + 64 : e;
+}
+
+const ggml_tensor * ggml_hrx_attn_out_stage(ggml_backend_hrx_context * ctx, int64_t tokens) {
+    return ctx->out_stage.get(ctx, tokens * ggml_hrx_attn_stage_pitch(ctx, 4096) * sizeof(ggml_bf16_t));
+}
+
+static const ggml_tensor * ggml_hrx_attn_gate_strip_node(const ggml_tensor * part) {
+    return part->view_src ? part->view_src : part;
+}
+
 static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hrx_attn_gate_match & mt,
                                      const ggml_tensor * stage, const ggml_tensor * mm, ggml_hrx_kernel * proj,
                                      const std::vector<const ggml_tensor *> & parts) {
@@ -314,6 +330,8 @@ static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hr
     if (mt.n > 1) {
         desc.config.push_back({ "ggml.gate.bf16", stage ? "1" : "0" });
     }
+    const bool tiles256 = proj && ggml_hrx_qsa_proj_on(ctx, 8);
+    const int64_t pitch = proj ? ggml_hrx_attn_stage_pitch(ctx, mt.e) : mt.y_s1;
     const std::vector<const ggml_tensor *> writes = { mm ? mm : mt.y };
     ctx->dispatch_writes = &writes;
     bool ok = true;
@@ -325,26 +343,31 @@ static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hr
         ctx->dispatch_writes = &stage_writes;
         size_t strip = 0;
         for (auto it = parts.rbegin(); it != parts.rend() && ok; ++it, ++strip) {
+            const auto * own = ggml_hrx_fa_gate_find(ctx, ggml_hrx_attn_gate_strip_node(*it));
+            if (own && own->done) {
+                continue;
+            }
             const int64_t rows = (*it)->ne[1];
             gate.ne[2] = rows;
             gate.data = (char *) mt.gate->data + strip * 4096 * gate.nb[2];
-            out.data = (char *) stage->data + strip * 4096 * mt.e * sizeof(ggml_bf16_t);
-            out.ne[0] = out.nb[1] = out.nb[2] = out.nb[3] = rows * mt.e * sizeof(ggml_bf16_t);
+            out.data = (char *) stage->data + strip * 4096 * pitch * sizeof(ggml_bf16_t);
+            out.ne[0] = out.nb[1] = out.nb[2] = out.nb[3] = rows * pitch * sizeof(ggml_bf16_t);
             ok = ggml_hrx_dispatch(ctx, kernel, { mt.e / 4, rows },
-                { mt.e, mt.gate_s1, mt.gate_s2, mt.e, mt.e, (int64_t) (ggml_nbytes(&gate) / 4), rows * mt.e, rows * mt.e },
+                { mt.e, mt.gate_s1, mt.gate_s2, mt.e, pitch, (int64_t) (ggml_nbytes(&gate) / 4), rows * mt.e, rows * pitch },
                 { &gate, *it, &out });
         }
         ctx->dispatch_writes = &writes;
     } else {
         ok = mt.n > 1 ?
             ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { mt.e / 4, mt.n },
-                { mt.e, mt.gate_s1, mt.gate_s2, mt.x_s1, mt.y_s1, (int64_t) (ggml_nbytes(mt.gate) / 4), (int64_t) (ggml_nbytes(mt.x) / 4),
-                  (int64_t) (ggml_nbytes(mt.y) / 4) }, { mt.gate, mt.x, stage ? stage : mt.y }) :
+                { mt.e, mt.gate_s1, mt.gate_s2, mt.x_s1, pitch, (int64_t) (ggml_nbytes(mt.gate) / 4), (int64_t) (ggml_nbytes(mt.x) / 4),
+                  proj ? mt.n * pitch : (int64_t) (ggml_nbytes(mt.y) / 4) }, { mt.gate, mt.x, stage ? stage : mt.y }) :
             ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { mt.e / 4 },
                 { mt.e, mt.gate_s1, mt.x_s1, mt.y_s1 }, { mt.gate, mt.x, mt.y });
     }
-    const bool ready = ok && (!proj || ggml_hrx_dispatch(ctx, proj, { 2048, mt.n },
-        { mt.e, 2048, mt.n, ggml_nelements(mm) }, { mm->src[0], stage, mm }));
+    const bool ready = ok && (!proj || (tiles256 ?
+        ggml_hrx_dispatch(ctx, proj, { 2048 / 256, mt.n }, { mt.e, 2048, mt.n, pitch, ggml_nelements(mm) }, { mm->src[0], stage, mm }) :
+        ggml_hrx_dispatch(ctx, proj, { 2048, mt.n }, { mt.e, 2048, mt.n, ggml_nelements(mm) }, { mm->src[0], stage, mm })));
     ctx->dispatch_writes = nullptr;
     return ready;
 }
@@ -413,6 +436,40 @@ int ggml_hrx_fuse_attn_gate_fa_reduce(ggml_backend_hrx_context * ctx, const ggml
     return mt.last;
 }
 
+// Marks the attention strips of the gate fusion at node i whose only reader is this fusion.
+void ggml_hrx_attn_gate_mark(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::unordered_map<const ggml_tensor *, ggml_hrx_fa_gate> & strips) {
+    std::vector<int> own;
+    ggml_hrx_attn_gate_match mt;
+    int next = -1;
+    if (!ggml_hrx_attn_gate_match_at(g, i, own, mt, true) || mt.n <= 4096 || mt.x->op != GGML_OP_CONCAT || mt.e != 4096 ||
+        mt.gate->ne[0] != 256 || !ggml_hrx_attn_proj(ctx, g, mt, next)) {
+        return;
+    }
+    std::vector<const ggml_tensor *> parts;
+    std::vector<int> joins;
+    int pos = i - 1;
+    if (!ggml_hrx_attn_gate_strips(g, mt.x, pos, own.front(), parts, joins)) {
+        return;
+    }
+    int64_t first = 0;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+        const ggml_tensor * part = *it;
+        const ggml_tensor * fa = ggml_hrx_attn_gate_strip_node(part);
+        if (fa->op == GGML_OP_FLASH_ATTN_EXT && fa->type == GGML_TYPE_F32 && part->view_offs == 0 && fa->ne[0] == 256 && fa->ne[1] == 16 &&
+            fa->ne[2] == part->ne[1] && fa->ne[3] == 1 && ggml_is_contiguous(fa) && ggml_hrx_only_used_by(g, fa, 1) &&
+            (part == fa || ggml_hrx_only_used_by(g, part, 1))) {
+            ggml_hrx_fa_gate s;
+            s.gate       = *mt.gate;
+            s.gate.ne[2] = part->ne[1];
+            s.gate.data  = (char *) mt.gate->data + first * mt.gate->nb[2];
+            s.first      = first;
+            s.total      = mt.n;
+            strips[fa]   = s;
+        }
+        first += part->ne[1];
+    }
+}
+
 int ggml_hrx_fuse_attn_gate_sigmoid_mul(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i,
                                         std::vector<int> * absorbed) {
     // GGML_HRX_ATTN_GATE_ROWS=1: also the prefill gate of many tokens, which drops the CONT of the gate view
@@ -425,7 +482,7 @@ int ggml_hrx_fuse_attn_gate_sigmoid_mul(ggml_backend_hrx_context * ctx, const gg
     }
     int next = -1;
     auto * proj = ggml_hrx_attn_proj(ctx, cgraph, mt, next);
-    const auto * stage = proj ? ggml_hrx_scratch(ctx, mt.e * mt.n * sizeof(ggml_bf16_t)) : nullptr;
+    const auto * stage = proj ? ggml_hrx_scratch(ctx, ggml_hrx_attn_stage_pitch(ctx, mt.e) * mt.n * sizeof(ggml_bf16_t)) : nullptr;
     if (!stage) {
         proj = nullptr;
     }
@@ -443,6 +500,12 @@ int ggml_hrx_fuse_attn_gate_sigmoid_mul(ggml_backend_hrx_context * ctx, const gg
     if (absorbed != nullptr) {
         absorbed->insert(absorbed->end(), own.begin(), own.end());
         return last;
+    }
+    for (const auto * part : parts) {
+        const auto * strip = ggml_hrx_fa_gate_find(ctx, ggml_hrx_attn_gate_strip_node(part));
+        if (strip && strip->done) {
+            stage = ggml_hrx_attn_out_stage(ctx, mt.n);
+        }
     }
     if (!ggml_hrx_attn_gate_run(ctx, mt, stage, proj ? cgraph->nodes[next] : nullptr, proj, parts)) {
         GGML_ABORT("%s: failed to run node %d (%s)", __func__, i, cgraph->nodes[i]->name);

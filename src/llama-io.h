@@ -17,6 +17,9 @@ public:
     // bytes written so far
     virtual size_t n_bytes() = 0;
 
+    // true if tensor data is still to be read from the backend
+    virtual bool has_tensors() const { return true; }
+
     void write_string(const std::string & str);
 };
 

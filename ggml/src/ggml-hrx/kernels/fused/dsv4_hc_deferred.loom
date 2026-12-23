@@ -1522,7 +1522,7 @@ kernel.def target(@ggml_wave64) export("ggml_dsv4_hc_post_inv_rms_shared8") @ggm
   %one = index.constant 1 : index
   %wg_size = config.get @ggml.norm.wg_size : index
   kernel.launch.config workgroups(%groups, %one, %one) workgroup_size(%wg_size, %one, %one) : index
-} launch(%rows_in: index, %ne0_in: index, %x_off_in: index, %x_span_in: index, %hs1_in: index, %h_span_in: index, %g_span_in: index, %rs1_in: index, %rs2_in: index, %r_span_in: index, %ps0_in: index, %ps1_in: index, %p_span_in: index, %ds1_in: index, %ds2_in: index, %d_span_in: index, %gi_bits: index, %go_bits: index, %eps_bits: index, %x: buffer, %sh: buffer, %sg: buffer, %res: buffer, %post: buffer, %dst: buffer, %inv_rms: buffer) {
+} launch(%rows_in: index, %ne0_in: index, %x_off_in: index, %x_span_in: index, %x_s1_in: index, %hs1_in: index, %h_span_in: index, %g_span_in: index, %rs1_in: index, %rs2_in: index, %r_span_in: index, %ps0_in: index, %ps1_in: index, %p_span_in: index, %ds1_in: index, %ds2_in: index, %d_span_in: index, %gi_bits: index, %go_bits: index, %eps_bits: index, %x: buffer, %sh: buffer, %sg: buffer, %res: buffer, %post: buffer, %dst: buffer, %inv_rms: buffer) {
   // supports_dsv4_hc and the op check these ranges. ne0 is a multiple of 4.
   %rows = index.assume %rows_in [range(%rows_in, 1, 2147483647)] : index
   %ne0 = index.assume %ne0_in [range(%ne0_in, 4, 2048), multiple_of(%ne0_in, 4)] : index
@@ -1563,21 +1563,21 @@ kernel.def target(@ggml_wave64) export("ggml_dsv4_hc_post_inv_rms_shared8") @ggm
   // Each lane adds eight columns of the eight routes, then the gated shared output.
   %b0 = index.constant 0 : offset
   %c8 = index.constant 8 : index
-  %c2048 = index.constant 2048 : index
-  %c16384 = index.constant 16384 : index
+  %x_s1 = index.assume %x_s1_in [range(%x_s1_in, 2048, 2112), multiple_of(%x_s1_in, 64)] : index
+  %x_s2 = index.mul %x_s1, %c8 : index
   %stage_bytes = index.constant 8192 : offset
   %stage_buf = buffer.alloca<workgroup> align(16) %stage_bytes : buffer
   %stage = buffer.view %stage_buf[%b0] : buffer -> view<2048xf32>
   %tid0 = index.assume %item [range(%item, 0, 255)] : index
   %own = index.mul %tid0, %c8 : index
-  %e_t = index.mul %t, %c16384 : index
+  %e_t = index.mul %t, %x_s2 : index
   %e_col = index.add %e_t, %own : index
   %e_base = index.add %x_off, %e_col : index
   %e_last = index.sub %x_span, %c8 : index
   %e_view = buffer.view %x[%b0] : buffer -> view<[%x_span]xf16>
   %seed = vector.splat %zero_s : vector<8xf32>
   %moe8 = scf.for %k = [%c0 to %c8 step %c1](%acc = %seed : vector<8xf32>) -> (vector<8xf32>) unroll {
-    %k_off = index.mul %k, %c2048 : index
+    %k_off = index.mul %k, %x_s1 : index
     %e0 = index.add %e_base, %k_off : index
     %e1 = index.min %e0, %e_last : index
     %e = index.assume %e1 [range(%e1, 0, 2147483639), le(%e1, %e_last)] : index

@@ -1,5 +1,6 @@
 #include "ggml-hrx-ops.h"
 
+#include <unordered_set>
 #include <array>
 #include <climits>
 #include <cstdlib>
@@ -36,6 +37,7 @@ static const ggml_hrx_fusion ggml_hrx_fusions[] = {
     { { GGML_OP_UNARY }, "attn_gate_fa_reduce", ggml_hrx_fuse_attn_gate_fa_reduce },
     { { GGML_OP_UNARY }, "attn_gate_sigmoid_mul", ggml_hrx_fuse_attn_gate_sigmoid_mul },
     { { GGML_OP_MUL_MAT }, "mul_mat_hc_q8_pair", ggml_hrx_fuse_mul_mat_hc_q8_pair },
+    { { GGML_OP_MUL_MAT }, "qsa_proj", ggml_hrx_fuse_qsa_proj },
     { { GGML_OP_RMS_NORM }, "qsa_norm_rotate", ggml_hrx_fuse_qsa_norm_rotate },
     { { GGML_OP_MUL_MAT }, "qsa_v_append", ggml_hrx_fuse_qsa_v_append },
     { { GGML_OP_CONT }, "qsa_expand_scores", ggml_hrx_fuse_qsa_expand_scores },
@@ -55,6 +57,8 @@ static constexpr uint8_t GGML_HRX_FUSE_ABSORBED = 2; // a later fusion computes 
 struct ggml_hrx_fusion_plan {
     std::vector<uint8_t> gdn_packed;
     std::vector<uint8_t> hc_streams;
+    std::unordered_map<const ggml_tensor *, ggml_hrx_fa_gate> fa_gate;
+    std::unordered_set<const ggml_tensor *> v_keep;
     std::vector<uint8_t> moe_sum; // the routed experts leave the sum over the routes to the HC combine that runs next
     std::vector<int16_t> fusion; // fusion that starts at node i, or -1
     std::vector<int>     last;   // last node of that fusion
@@ -72,6 +76,8 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
     p.gdn_packed.clear();
     p.hc_streams.clear();
     p.moe_sum.clear();
+    p.fa_gate.clear();
+    p.v_keep.clear();
     p.fusion.assign(n, -1);
     p.last.assign(n, -1);
     p.absorbs.assign(n, 0);
@@ -172,6 +178,36 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             }
         }
     }
+    static const char * gate = std::getenv("GGML_HRX_QSA_GATE_STORE");
+    if (gate && gate[0] == '1' && gate[1] == 0 && ggml_hrx_qsa_proj_on(ctx, 8)) {
+        for (int i = 0; i < n; ++i) {
+            if (p.fusion[i] >= 0 && ggml_hrx_fusions[p.fusion[i]].fn == ggml_hrx_fuse_attn_gate_sigmoid_mul) {
+                ggml_hrx_attn_gate_mark(ctx, cgraph, i, p.fa_gate);
+            }
+        }
+    }
+    static const char * keep_v = std::getenv("GGML_HRX_QSA_KEEP_V");
+    if (keep_v && keep_v[0] == '1' && keep_v[1] == 0 && ggml_hrx_qsa_proj_on(ctx, 4)) {
+        const ggml_tensor * v = nullptr; // V view of the last attention node while its packed rows are valid
+        std::vector<const ggml_tensor *> appends;
+        for (int i = 0; i < n; ++i) {
+            const ggml_tensor * node = cgraph->nodes[i];
+            if (node->op == GGML_OP_FLASH_ATTN_EXT && ggml_n_dims(node->src[2]) == 3) {
+                const ggml_tensor * next = node->src[2];
+                if (v && next->data == v->data && ggml_are_same_shape(next, v) && ggml_are_same_stride(next, v)) {
+                    p.v_keep.insert(node);
+                    p.v_keep.insert(appends.begin(), appends.end());
+                }
+                appends.clear();
+                v = next;
+            } else if (v && p.fusion[i] >= 0 && ggml_hrx_fusions[p.fusion[i]].fn == ggml_hrx_fuse_qsa_v_append && cgraph->nodes[p.last[i]]->data == v->data) {
+                appends.push_back(node);
+                i = p.last[i];
+            } else if (v && !ggml_op_is_empty(node->op) && ggml_hrx_overlap(node, v)) {
+                v = nullptr;
+            }
+        }
+    }
     static const char * gdn = std::getenv("GGML_HRX_GDN_PP_BF16");
     if (gdn && gdn[0] == '1' && gdn[1] == 0) {
         p.gdn_packed.assign(n, 0);
@@ -199,6 +235,18 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
     for (int i = n - 1; i >= 0; --i) {
         p.next[i] = p.state[i] != 0 ? i : p.next[i + 1];
     }
+}
+
+ggml_hrx_fa_gate * ggml_hrx_fa_gate_find(ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
+    if (ctx->fuse == nullptr) {
+        return nullptr;
+    }
+    auto it = ctx->fuse->fa_gate.find(node);
+    return it == ctx->fuse->fa_gate.end() ? nullptr : &it->second;
+}
+
+bool ggml_hrx_v_keep(const ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
+    return ctx->fuse && ctx->fuse->v_keep.count(node);
 }
 
 bool ggml_hrx_gdn_packed(const ggml_backend_hrx_context * ctx, int i) {

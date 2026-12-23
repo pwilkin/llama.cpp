@@ -607,15 +607,21 @@ static int ggml_hrx_fuse_dsv4_hc_post_norm_impl(ggml_backend_hrx_context * ctx, 
             ggml_hrx_elem_strides(shared.shared, hs);
             const ggml_tensor * moe = shared.moe;
             int64_t moe_at = ms[1];
+            int64_t moe_s1 = 0;
             int64_t moe_span = ggml_hrx_hc_span(moe);
             if (ggml_hrx_moe_deferred(ctx, i)) {
                 GGML_ASSERT(ctx->moe_rows >= 0);
                 moe = ggml_hrx_scratch(ctx, 0);
                 moe_at = ctx->moe_rows;
-                moe_span = moe_at + 8 * ne0 * n->ne[2];
+                moe_s1 = ctx->moe_pitch;
+                moe_span = moe_at + 8 * moe_s1 * n->ne[2];
                 ctx->moe_rows = -1;
             }
-            args.insert(args.end(), {moe_at, moe_span, hs[1], ggml_hrx_hc_span(shared.shared), ggml_hrx_hc_span(shared.gate)});
+            args.insert(args.end(), {moe_at, moe_span});
+            if (moe_s1 != 0) {
+                args.push_back(moe_s1);
+            }
+            args.insert(args.end(), {hs[1], ggml_hrx_hc_span(shared.shared), ggml_hrx_hc_span(shared.gate)});
             bindings = {moe, shared.shared, shared.gate};
         } else {
             args.insert(args.end(), {xs[1], ggml_hrx_hc_span(x)});

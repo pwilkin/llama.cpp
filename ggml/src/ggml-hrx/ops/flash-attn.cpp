@@ -781,12 +781,25 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
                 ggml_tensor v4 = *work;
                 v4.data = (char *) work->data + v_offset;
                 v4.ne[0] = v4.nb[1] = v4.nb[2] = v4.nb[3] = v4_bytes;
+                static const char * keep_env = std::getenv("GGML_HRX_QSA_KEEP_V");
+                const bool keep = keep_env && std::strcmp(keep_env, "1") == 0 && vs[1] == 512 && vs[2] == 256 && v->ne[2] == 2;
+                const bool kept = keep && ctx->v_stage_src == v->data && ctx->v_stage_kv == n_kv && ggml_hrx_v_keep(ctx, node);
+                ctx->v_stage_src = nullptr;
+                if (keep) {
+                    const ggml_tensor * stage = ctx->v_stage.get(ctx, v4_bytes);
+                    if (!stage) {
+                        return false;
+                    }
+                    v4 = *stage;
+                    ctx->v_stage_src = v->data;
+                    ctx->v_stage_kv  = n_kv;
+                }
                 ggml_hrx_kernel_desc pdesc;
                 pdesc.file = "flash_attn/flash_attn_ext_qsa_quad.loom";
                 pdesc.symbol = "ggml_qsa_quad_pack_v";
                 const std::vector<const ggml_tensor *> writes_v4 = { &v4 };
                 ctx->dispatch_writes = &writes_v4;
-                bool q_ok = ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, pdesc),
+                bool q_ok = kept || ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, pdesc),
                         { n_kv / 16, 4, v->ne[2] }, { n_kv, v->ne[2], vs[1], vs[2] }, { v, &v4 });
                 ggml_hrx_kernel_desc udesc;
                 udesc.file = "flash_attn/flash_attn_ext_qsa_quad.loom";
@@ -802,10 +815,31 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
                     ggml_hrx_kernel_desc qdesc;
                     qdesc.file = "flash_attn/flash_attn_ext_qsa_quad.loom";
                     qdesc.symbol = "ggml_flash_attn_ext_qsa_quad";
+                    // The gate product is part of the store when the output projection reads this strip from the stage.
+                    auto * gated = ggml_hrx_fa_gate_find(ctx, node);
+                    ggml_tensor out = *node;
+                    int64_t out_span = ggml_nelements(node);
+                    if (gated) {
+                        const int64_t pitch = n_head * 256 + 64;
+                        const ggml_tensor * stage = ggml_hrx_attn_out_stage(ctx, gated->total);
+                        if (!stage) {
+                            return false;
+                        }
+                        out = *stage;
+                        out.data = (char *) stage->data + gated->first * pitch * sizeof(ggml_bf16_t);
+                        out.ne[0] = out.nb[1] = out.nb[2] = out.nb[3] = n_q * pitch * sizeof(ggml_bf16_t);
+                        out_span = n_q * pitch;
+                        gated->done = true;
+                    }
+                    qdesc.config = { { "ggml.qsa.quad.gate", gated ? "1" : "0" } };
+                    const ggml_tensor * gate_rows = gated ? &gated->gate : q;
+                    const std::vector<const ggml_tensor *> writes_o = { &out };
+                    ctx->dispatch_writes = &writes_o;
                     q_ok = ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, qdesc), { k->ne[2], n_quads },
                         { n_q, n_head, n_kv, qs[1], qs[2], (int64_t) (ggml_nbytes(q) / 4), ks[1], ks[2], v_head,
-                          ggml_nelements(node), n_quads, u_cap, u_span, (int64_t) scale_bits },
-                        { q, k, vsrc, &u, node });
+                          out_span, n_quads, u_cap, u_span, (int64_t) scale_bits, (int64_t) (ggml_nbytes(gate_rows) / 4) },
+                        { q, k, vsrc, &u, &out, gate_rows });
+                    ctx->dispatch_writes = old_writes;
                 }
                 return q_ok;
             }

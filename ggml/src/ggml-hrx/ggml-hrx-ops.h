@@ -2,6 +2,9 @@
 
 #include "ggml-hrx-common.h"
 
+#include <array>
+#include <unordered_map>
+
 // supports_X must return true only for nodes that op_X can run. op_X returns false on failure.
 // ops/binary.cpp is the reference for this pattern.
 
@@ -130,6 +133,36 @@ bool ggml_hrx_mul_mat_vec_split_plan(const ggml_hrx_device_context * dev, const 
 bool ggml_hrx_mul_mat_vec_split_silu(ggml_backend_hrx_context * ctx, const ggml_tensor * node, const ggml_tensor * dst,
                                      int64_t chunk, int64_t n_split, const int64_t ds[GGML_MAX_DIMS], int64_t scale_bits);
 int  ggml_hrx_fuse_mul_mat_hc_q8_pair(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
+// RMS norm of heads of 256, its weight, the rotation of 64 values and, for K, the cache store.
+struct ggml_hrx_qsa_norm_rotate {
+    const ggml_tensor * src;
+    const ggml_tensor * weight;
+    const ggml_tensor * pos;
+    const ggml_tensor * ids;
+    const ggml_tensor * dst;
+    const ggml_tensor * rope;
+    int64_t heads, tokens, s1, s2; // strides of src in values
+    int cache; // 0: dst is the rotated tensor, 1: the K cache, 2: both
+    int last;
+    std::array<int64_t, 11> params; // eps, the rope floats as bits, the position sections
+};
+bool ggml_hrx_qsa_norm_rotate_match(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, ggml_hrx_qsa_norm_rotate & mt);
+bool ggml_hrx_qsa_proj_on(const ggml_backend_hrx_context * ctx, int part);
+ggml_hrx_kernel * ggml_hrx_qsa_proj_out_kernel(ggml_backend_hrx_context * ctx);
+// A strip of the sparse attention that applies the output gate itself: its rows go to rows first.. of the shared stage.
+struct ggml_hrx_fa_gate {
+    ggml_tensor gate  = {};
+    int64_t     first = 0;
+    int64_t     total = 0;
+    bool        done  = false;
+};
+ggml_hrx_fa_gate * ggml_hrx_fa_gate_find(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+void ggml_hrx_attn_gate_mark(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::unordered_map<const ggml_tensor *, ggml_hrx_fa_gate> & strips);
+const ggml_tensor * ggml_hrx_attn_out_stage(ggml_backend_hrx_context * ctx, int64_t tokens);
+
+// The packed V of a layer stays valid between its attention strips: an attention node reuses it, a V append writes its rows into it.
+bool ggml_hrx_v_keep(const ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+int  ggml_hrx_fuse_qsa_proj(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_qsa_v_append(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 void ggml_hrx_qsa_expand_alloc_deps(const ggml_hrx_device_context * dev, ggml_cgraph * g, ggml_backend_graph_optimize_params * params);

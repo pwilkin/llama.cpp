@@ -271,7 +271,7 @@ kernel.def export("ggml_mul_mat_id_x16") @ggml_mul_mat_id_x16(%n_items: index) {
   %round = index.add %n_items, %c255 : index
   %groups = index.div %round, %wg_size : index
   kernel.launch.config workgroups(%groups, %one, %one) workgroup_size(%wg_size, %one, %one) : index
-} launch(%n_items_in: index, %k8_in: index, %ne11_in: index, %x_s1_in: index, %x_s2_in: index, %x_span_in: index, %xh_off_in: index, %xh_span_in: index, %input: buffer, %xh: buffer) {
+} launch(%n_items_in: index, %k8_in: index, %ne11_in: index, %x_s1_in: index, %x_s2_in: index, %x_span_in: index, %xh_off_in: index, %xh_span_in: index, %xh_s1_in: index, %input: buffer, %xh: buffer) {
   %n_items = index.assume %n_items_in [range(%n_items_in, 1, 2147483647)] : index
   %k8 = index.assume %k8_in [range(%k8_in, 1, 2147483647)] : index
   %ne11 = index.assume %ne11_in [range(%ne11_in, 1, 2147483647)] : index
@@ -304,7 +304,9 @@ kernel.def export("ggml_mul_mat_id_x16") @ggml_mul_mat_id_x16(%n_items: index) {
     %src0 = index.add %src_row, %k0 : index
     %src = index.assume %src0 [range(%src0, 0, 2147483646)] : index
     %src_last = index.add %src, %c7 : index
-    %dst_row = index.mul %item, %c8 : index
+    %xh_s1 = index.assume %xh_s1_in [range(%xh_s1_in, 8, 2097152)] : index
+    %dst_row0 = index.mul %row, %xh_s1 : index
+    %dst_row = index.add %dst_row0, %k0 : index
     %dst0 = index.add %xh_off, %dst_row : index
     %dst = index.assume %dst0 [range(%dst0, 0, 2147483646)] : index
     %dst_last = index.add %dst, %c7 : index
@@ -352,7 +354,7 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_id_x16_q8k") @ggml_mul_mat_
   %round = index.add %n_blocks, %c7 : index
   %groups = index.div %round, %c8 : index
   kernel.launch.config workgroups(%groups, %one, %one) workgroup_size(%wg_size, %one, %one) : index
-} launch(%n_blocks_in: index, %k_in: index, %ne11_in: index, %x_off_in: index, %x_s1_in: index, %x_s2_in: index, %x_span_in: index, %xh_off_in: index, %xh_span_in: index, %input: buffer, %xh: buffer) {
+} launch(%n_blocks_in: index, %k_in: index, %ne11_in: index, %x_off_in: index, %x_s1_in: index, %x_s2_in: index, %x_span_in: index, %xh_off_in: index, %xh_span_in: index, %xh_s1_in: index, %input: buffer, %xh: buffer) {
   %n_blocks = index.assume %n_blocks_in [range(%n_blocks_in, 1, 2147483647)] : index
   %k = index.assume %k_in [range(%k_in, 256, 2147483647)] : index
   %ne11 = index.assume %ne11_in [range(%ne11_in, 1, 2147483647)] : index
@@ -393,7 +395,8 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_id_x16_q8k") @ggml_mul_mat_
   %src_row_off = index.add %x_off, %src_row : index
   %src0 = index.add %src_row_off, %j256 : index
   %src = index.assume %src0 [range(%src0, 0, 2147483390)] : index
-  %dst_row = index.mul %row, %k : index
+  %xh_s1 = index.assume %xh_s1_in [range(%xh_s1_in, 256, 2097152)] : index
+  %dst_row = index.mul %row, %xh_s1 : index
   %dst_row_off = index.add %xh_off, %dst_row : index
   %dst0 = index.add %dst_row_off, %j256 : index
   %dst = index.assume %dst0 [range(%dst0, 0, 2147483390)] : index

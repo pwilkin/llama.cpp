@@ -1,6 +1,8 @@
 // Adapted from loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom, da364845 (MIT).
 // program/kernel/qwen4_moe_prefill.loom and program/shared/motif/format/ggml/q4_k.loom.
 // The gate can also read the shared expert input outside the route table buffer.
+// Row pitch of 64 more values, a sum: 1 activations, 2 down rows, 4 gate input
+config.decl @ggml.prefill_gate.pad : %value: index where [range(%value, 0, 7)]
 config.decl @ggml.prefill_gate.q5 : %value: index where [range(%value, 0, 1)]
 target.decl @ggml_wave32
 
@@ -207,11 +209,15 @@ kernel.def target(@ggml_wave32) export("ggml_qwen4_gate") @ggml_qwen4_gate(%grid
   %row_base = index.div %thread, %c8 : index
   %chunk = index.rem %thread, %c8 : index
   %local_k = index.mul %chunk, %c8 : index
-  %ws_xp = index.constant 0 : index
-  %is_ws_xp = index.cmp ne, %ws_xp, %c0 : index
-  %xpad_c = scf.select %is_ws_xp, %c64, %c0 : index
-  %hidden_pad = index.add %hidden, %xpad_c : index
-  %ffn_pad = index.add %ffn, %xpad_c : index
+  %pads = config.get @ggml.prefill_gate.pad : index
+  %pad_act_bit = index.rem %pads, %c2 : index
+  %pad_hi = index.div %pads, %c2 : index
+  %pad_down_bit = index.rem %pad_hi, %c2 : index
+  %pad_in_bit = index.div %pad_hi, %c2 : index
+  %ffn_pad_c = index.mul %pad_act_bit, %c64 : index
+  %hidden_pad_c = index.mul %pad_in_bit, %c64 : index
+  %hidden_pad = index.add %hidden, %hidden_pad_c : index
+  %ffn_pad = index.add %ffn, %ffn_pad_c : index
   %separate = index.cmp eq, %xh, %c0 : index
   %data = scf.select %separate, %input, %tasks : buffer
   %in_v = buffer.view %data[%input_off] : buffer -> view<[%capacity]x[%hidden_pad]xf16>
@@ -524,11 +530,15 @@ kernel.def target(@ggml_wave32) export("ggml_qwen4_down_q5") @ggml_qwen4_down_q5
   %row_base = index.div %thread, %c8 : index
   %chunk = index.rem %thread, %c8 : index
   %local_k = index.mul %chunk, %c8 : index
-  %ws_xp = index.constant 0 : index
-  %is_ws_xp = index.cmp ne, %ws_xp, %c0 : index
-  %xpad_c = scf.select %is_ws_xp, %c64, %c0 : index
-  %ffn_pad = index.add %ffn, %xpad_c : index
-  %hidden_pad = index.add %hidden, %xpad_c : index
+  %pads = config.get @ggml.prefill_gate.pad : index
+  %pad_act_bit = index.rem %pads, %c2 : index
+  %pad_hi = index.div %pads, %c2 : index
+  %pad_down_bit = index.rem %pad_hi, %c2 : index
+  %pad_in_bit = index.div %pad_hi, %c2 : index
+  %ffn_pad_c = index.mul %pad_act_bit, %c64 : index
+  %hidden_pad_c = index.mul %pad_down_bit, %c64 : index
+  %ffn_pad = index.add %ffn, %ffn_pad_c : index
+  %hidden_pad = index.add %hidden, %hidden_pad_c : index
   %in_v = buffer.view %tasks[%input_off] : buffer -> view<[%route_capacity]x[%ffn_pad]xf16>
   %op_v = buffer.view %arena[%origin] : buffer -> view<8x129x8xf16>
   %st_v = buffer.view %arena[%origin] : buffer -> view<64x136xf16>
@@ -774,11 +784,15 @@ kernel.def target(@ggml_wave32) export("ggml_qwen4_down_q6") @ggml_qwen4_down_q6
   %row_base = index.div %thread, %c8 : index
   %chunk = index.rem %thread, %c8 : index
   %local_k = index.mul %chunk, %c8 : index
-  %ws_xp = index.constant 0 : index
-  %is_ws_xp = index.cmp ne, %ws_xp, %c0 : index
-  %xpad_c = scf.select %is_ws_xp, %c64, %c0 : index
-  %ffn_pad = index.add %ffn, %xpad_c : index
-  %hidden_pad = index.add %hidden, %xpad_c : index
+  %pads = config.get @ggml.prefill_gate.pad : index
+  %pad_act_bit = index.rem %pads, %c2 : index
+  %pad_hi = index.div %pads, %c2 : index
+  %pad_down_bit = index.rem %pad_hi, %c2 : index
+  %pad_in_bit = index.div %pad_hi, %c2 : index
+  %ffn_pad_c = index.mul %pad_act_bit, %c64 : index
+  %hidden_pad_c = index.mul %pad_down_bit, %c64 : index
+  %ffn_pad = index.add %ffn, %ffn_pad_c : index
+  %hidden_pad = index.add %hidden, %hidden_pad_c : index
   %in_v = buffer.view %tasks[%input_off] : buffer -> view<[%route_capacity]x[%ffn_pad]xf16>
   %op_v = buffer.view %arena[%origin] : buffer -> view<8x129x8xf16>
   %st_v = buffer.view %arena[%origin] : buffer -> view<64x136xf16>

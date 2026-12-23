@@ -26,10 +26,11 @@ struct llama_ple_async {
     // begin a batch: idx_all is [n_heads, n_tokens] in batch order, -1 for a token whose rows are not known
     void start(std::vector<int32_t> idx_all, int64_t n_tokens, int64_t window);
 
-    // take the next n tokens at the cursor: the rows of token i go to dst + i*n_heads*dim when the ring holds
+    // take the next n tokens at the cursor: store(src, i0, n) gets the rows of tokens [i0, i0 + n) when the ring holds
     // exactly idx[i*n_heads .. (i+1)*n_heads); miss[i] = 1 otherwise. Blocks until the worker has produced
     // them. Returns the number of hits.
-    int64_t consume(const int32_t * idx, int64_t n, float * dst, std::vector<uint8_t> & miss);
+    using store_fn = std::function<void(const float * src, int64_t i0, int64_t n)>;
+    int64_t consume(const int32_t * idx, int64_t n, const store_fn & store, std::vector<uint8_t> & miss);
 
     // end the batch: stops the worker and drops the ring contents
     void stop();
