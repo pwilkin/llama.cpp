@@ -91,7 +91,7 @@ static int64_t ggml_hrx_f32_bits(float f) {
 // gate != nullptr: split writes the gated norm of the outputs to gate->out, and not the outputs to node.
 static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_tensor * node, const ggml_tensor * cache,
                                    const ggml_tensor * gather, const ggml_tensor * const * qk_raw = nullptr, float l2_eps = 0.0f,
-                                   const ggml_hrx_gdn_gate * gate = nullptr) {
+                                   const ggml_hrx_gdn_gate * gate = nullptr, bool packed = false, bool check = false) {
     const ggml_tensor * q     = qk_raw != nullptr ? qk_raw[0] : node->src[0];
     const ggml_tensor * k     = qk_raw != nullptr ? qk_raw[1] : node->src[1];
     const ggml_tensor * v     = node->src[2];
@@ -127,7 +127,22 @@ static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_te
     prep.file   = "ssm/gated_delta_net_chunk.loom";
     prep.symbol = "ggml_gdn_chunk_prep";
     prep.config = { { "ggml.gdn.gather", "0" }, { "ggml.gdn.l2norm", l2norm }, { "ggml.gdn.share_qk", share_qk ? "1" : "0" } };
-    if (!ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, prep), { n_heads },
+    const ggml_tensor * slots  = cache != nullptr ? cache : node;
+    const ggml_tensor * states = gather != nullptr ? gather->src[0] : state;
+    const ggml_tensor * rows   = gather != nullptr ? gather->src[1] : state;
+    ggml_hrx_kernel_desc split;
+    split.file   = "ssm/gated_delta_net_chunk.loom";
+    split.symbol = "ggml_gdn_chunk_split";
+    split.config = { { "ggml.gdn.gather", !share_qk && gather != nullptr ? "1" : "0" }, { "ggml.gdn.l2norm", l2norm }, { "ggml.gdn.share_qk", share_qk ? "1" : "0" },
+                     { "ggml.gdn.gate", gate != nullptr ? "1" : "0" } };
+    prep.config.push_back({ "ggml.gdn.packed", packed ? "1" : "0" });
+    split.config.push_back({ "ggml.gdn.packed", packed ? "1" : "0" });
+    auto * kp = ggml_hrx_get_kernel(ctx->device, prep);
+    auto * kspl = ggml_hrx_get_kernel(ctx->device, split);
+    if (check) {
+        return kp && kspl;
+    }
+    if (!ggml_hrx_dispatch(ctx, kp, { n_heads },
             {
                 n_tokens, n_heads, q->ne[1], qs[1], qs[2], (int64_t) (ggml_nbytes(q) / 4), ks[1], ks[2], (int64_t) (ggml_nbytes(k) / 4),
                 (int64_t) (ggml_nbytes(g) / 4), tp_span, ggml_hrx_f32_bits(l2_eps),
@@ -136,14 +151,6 @@ static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_te
         return false;
     }
 
-    const ggml_tensor * slots  = cache != nullptr ? cache : node;
-    const ggml_tensor * states = gather != nullptr ? gather->src[0] : state;
-    const ggml_tensor * rows   = gather != nullptr ? gather->src[1] : state;
-    ggml_hrx_kernel_desc split;
-    split.file   = "ssm/gated_delta_net_chunk.loom";
-    split.symbol = "ggml_gdn_chunk_split";
-    split.config = { { "ggml.gdn.gather", gather != nullptr ? "1" : "0" }, { "ggml.gdn.l2norm", l2norm }, { "ggml.gdn.share_qk", share_qk ? "1" : "0" },
-                     { "ggml.gdn.gate", gate != nullptr ? "1" : "0" } };
     // Without the gate, z, w and out are bindings that the kernel does not read.
     const ggml_tensor * z   = gate != nullptr ? gate->z : v;
     const ggml_tensor * w   = gate != nullptr ? gate->w : v;
@@ -152,7 +159,7 @@ static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_te
     ggml_hrx_elem_strides(z, zs);
     const int64_t o_s1 = gate != nullptr ? (int64_t) (out->nb[1] / 2) : 128;
     const int64_t o_s2 = gate != nullptr ? (int64_t) (out->nb[2] / 2) : 128;
-    return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, split), { n_heads },
+    return ggml_hrx_dispatch(ctx, kspl, { n_heads },
         {
             n_tokens, n_heads, q->ne[1], qs[1], qs[2], (int64_t) (ggml_nbytes(q) / 4), ks[1], ks[2], (int64_t) (ggml_nbytes(k) / 4),
             vs[1], vs[2], (int64_t) (ggml_nbytes(v) / 4), tp_span,
@@ -197,7 +204,46 @@ static bool ggml_hrx_gdn_run(ggml_backend_hrx_context * ctx, const ggml_tensor *
     static const char * verify_mode = std::getenv("GGML_HRX_GDN_VERIFY4");
     const bool verify = n_tokens == 4 && n_slots == 4 && n_seqs == 1 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
                         verify_mode && std::strcmp(verify_mode, "1") == 0;
-    ggml_hrx_kernel * kernel = ggml_hrx_gdn_kernel(ctx, cache != nullptr, gather != nullptr, window, verify);
+    static const char * decode_mode = std::getenv("GGML_HRX_GDN_DECODE");
+    ggml_hrx_kernel * kernel = nullptr;
+    if (n_tokens <= 4 && n_slots == n_tokens && n_seqs == 1 && n_heads == 32 && q->ne[1] == 16 &&
+        decode_mode && std::strcmp(decode_mode, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0) {
+        ggml_hrx_kernel_desc desc;
+        auto snapshot = cache && gather && gather->src[0]->ne[1] == 4 && n_tokens == 4 && cache_s2 == 524288 && ggml_nbytes(cache) == 4*524288*sizeof(float)
+            ? ggml_hrx_gdn_snapshot(cache) : nullptr;
+        if (snapshot && snapshot->deferred && (cache->data != gather->src[0]->data || cache->buffer != gather->src[0]->buffer)) {
+            snapshot.reset();
+        }
+        if (snapshot && !snapshot->deferred && !ctx->rec && snapshot->input < 0) {
+            snapshot.reset();
+        }
+        desc.file   = "ssm/gated_delta_net_decode.loom";
+        desc.symbol = "ggml_gdn_decode";
+        desc.config = { { "ggml.gdn.cache", cache ? "1" : "0" }, { "ggml.gdn.gather", gather ? "1" : "0" },
+                        { "ggml.gdn.rows", std::to_string(n_tokens) } };
+        // Mode 2 starts from a dense state. Mode 3 reads updates from the previous four-token step.
+        const bool start = snapshot && !ctx->rec && snapshot->input < 0;
+        const char * layout = !snapshot ? "0" : !snapshot->deferred ? "1" : start ? "2" : "3";
+        desc.config.push_back({ "ggml.gdn.compact", layout });
+        kernel = ggml_hrx_get_kernel(ctx->device, desc);
+        if (kernel && snapshot) {
+            if (ctx->rec) {
+                ctx->snapshots.push_back(snapshot);
+            } else {
+                if (std::getenv("GGML_HRX_ROLLBACK_TRACE")) fprintf(stderr, "direct row=%d format=%s\n", snapshot->input, layout);
+                snapshot->mark(ctx->stream);
+            }
+        }
+    }
+    if (!ctx->rec && gather) {
+        auto source = ggml_hrx_gdn_snapshot(gather->src[0]);
+        if (source && source->input > 0 && !source->pending && !ggml_hrx_restore_input(gather->src[0], *source)) {
+            return false;
+        }
+    }
+    if (!kernel) {
+        kernel = ggml_hrx_gdn_kernel(ctx, cache != nullptr, gather != nullptr, window, verify);
+    }
     if (kernel == nullptr && (window || verify)) {
         kernel = ggml_hrx_gdn_kernel(ctx, cache != nullptr, gather != nullptr, false);
     }
@@ -248,7 +294,7 @@ static bool ggml_hrx_gdn_view_of_outputs(const ggml_tensor * t, size_t attn_byte
 }
 
 // The input state is GET_ROWS(states, ids) of one sequence that only this node reads: the kernel gathers the row itself. The
-// slots are written while the row is read, which is safe for one sequence (a lane reads its part of the row before it writes it).
+// slots may overlap this row. Each lane or four-lane group reads its part before overwriting it.
 static bool ggml_hrx_gdn_gather_match(const ggml_cgraph * g, int i, ggml_hrx_gdn_cache_match & mt) {
     const ggml_tensor * node  = g->nodes[i];
     const ggml_tensor * state = node->src[5];
@@ -498,6 +544,30 @@ static bool ggml_hrx_gdn_cache_match_at(const ggml_backend_hrx_context * ctx, co
     return true;
 }
 
+// Each Q/K/V view has one reader. Keep its original byte offset and pack only the data inside the view.
+bool ggml_hrx_gdn_can_pack(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, const ggml_tensor * panel) {
+    ggml_hrx_gdn_cache_match mt;
+    if (std::strcmp(ctx->device->arch->name, "gfx1151") != 0 || panel->op != GGML_OP_CONT ||
+        panel->view_src || (panel->flags & GGML_TENSOR_FLAG_INPUT) || !ggml_hrx_only_used_by(g, panel, 3) ||
+        !ggml_hrx_gdn_cache_match_at(ctx, g, i, mt) || !mt.qk_raw[0] || !mt.gate.out) {
+        return false;
+    }
+    const auto * node = g->nodes[i];
+    const int64_t nt = panel->ne[1];
+    const size_t stride = nt * 128 * sizeof(float);
+    const ggml_tensor * inputs[] = { mt.qk_raw[0], mt.qk_raw[1], node->src[2] };
+    for (int j = 0; j < 3; ++j) {
+        const auto * x = inputs[j];
+        if (x->op != GGML_OP_VIEW || x->view_src != panel || x->src[0] != panel || x->view_offs != j * 16 * stride ||
+            x->ne[0] != 128 || x->ne[1] != (j == 2 ? 32 : 16) || x->ne[2] != nt || x->ne[3] != 1 ||
+            x->nb[1] != stride || x->nb[2] != 128 * sizeof(float) || !ggml_hrx_only_used_by(g, x, 1)) {
+            return false;
+        }
+    }
+    const auto * gather = mt.gather >= 0 ? g->nodes[mt.gather] : nullptr;
+    return ggml_hrx_gdn_chunk_run(ctx, node, mt.cpy, gather, mt.qk_raw, mt.l2_eps, &mt.gate, true, true);
+}
+
 int ggml_hrx_fuse_gated_delta_net_cache(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed) {
     ggml_hrx_gdn_cache_match mt;
     if (cgraph->nodes[i]->op != GGML_OP_GATED_DELTA_NET || !ggml_hrx_gdn_cache_match_at(ctx, cgraph, i, mt)) {
@@ -520,7 +590,7 @@ int ggml_hrx_fuse_gated_delta_net_cache(ggml_backend_hrx_context * ctx, const gg
     const ggml_tensor * gather = mt.gather >= 0 ? cgraph->nodes[mt.gather] : nullptr;
     const bool chunk = mt.qk_raw[0] != nullptr || mt.gate.out != nullptr;
     const bool ok = chunk ? ggml_hrx_gdn_chunk_run(ctx, cgraph->nodes[i], mt.cpy, gather, mt.qk_raw[0] != nullptr ? mt.qk_raw : nullptr, mt.l2_eps,
-                                                   mt.gate.out != nullptr ? &mt.gate : nullptr) :
+                                                   mt.gate.out != nullptr ? &mt.gate : nullptr, ggml_hrx_gdn_packed(ctx, i)) :
                             ggml_hrx_gdn_run(ctx, cgraph->nodes[i], mt.cpy, mt.n_slots, mt.s1, mt.s2, gather);
     if (!ok) {
         GGML_ABORT("%s: failed to run node %d (%s)", __func__, i, cgraph->nodes[i]->name);

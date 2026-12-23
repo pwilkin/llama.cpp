@@ -21,6 +21,9 @@ struct llama_cparams {
 
     int32_t  nextn_layer_offset = 0;
 
+    bool mtp_readback = false;
+    ggml_backend_t mtp_feedback = nullptr;
+    ggml_tensor * head_screen = nullptr; // packed weights only for greedy target batches
     int32_t  mtp_draft_vocab = 0; // MTP draft vocabulary subset in use by this context (0 = full vocabulary)
 
     float rope_freq_base;

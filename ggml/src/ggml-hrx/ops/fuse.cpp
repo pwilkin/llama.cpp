@@ -17,6 +17,7 @@ static const ggml_hrx_fusion ggml_hrx_fusions[] = {
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_deferred_census", ggml_hrx_fuse_dsv4_hc_deferred_census },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_deferred", ggml_hrx_fuse_dsv4_hc_deferred },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_expert8", ggml_hrx_fuse_dsv4_hc_expert8 },
+    { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_bf16", ggml_hrx_fuse_dsv4_hc_bf16 },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_post_norm", ggml_hrx_fuse_dsv4_hc_post_norm },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_post_gate", ggml_hrx_fuse_dsv4_hc_post_gate },
     { { GGML_OP_MUL_MAT }, "dsv4_hc_q4_down_silu", ggml_hrx_fuse_dsv4_hc_q4_down_silu },
@@ -51,6 +52,8 @@ static constexpr uint8_t GGML_HRX_FUSE_RANGE    = 1; // the node is in the node 
 static constexpr uint8_t GGML_HRX_FUSE_ABSORBED = 2; // a later fusion computes what the node is used for. The node does not run.
 
 struct ggml_hrx_fusion_plan {
+    std::vector<uint8_t> gdn_packed;
+    std::vector<uint8_t> hc_streams;
     std::vector<int16_t> fusion; // fusion that starts at node i, or -1
     std::vector<int>     last;   // last node of that fusion
     std::vector<uint8_t> absorbs; // that fusion absorbs earlier nodes
@@ -64,6 +67,8 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
     }
     ggml_hrx_fusion_plan & p = *ctx->fuse;
     const int n = cgraph->n_nodes;
+    p.gdn_packed.clear();
+    p.hc_streams.clear();
     p.fusion.assign(n, -1);
     p.last.assign(n, -1);
     p.absorbs.assign(n, 0);
@@ -109,9 +114,71 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             break;
         }
     }
+    static const char * mode = std::getenv("GGML_HRX_HC_PP_BF16");
+    if (mode && mode[0] == '1' && mode[1] == 0) {
+        p.hc_streams.assign(n, 0);
+        int prev = -1;
+        for (int i = 0; i < n; ++i) {
+            if (p.fusion[i] < 0 || ggml_hrx_fusions[p.fusion[i]].fn != ggml_hrx_fuse_dsv4_hc_deferred) {
+                continue;
+            }
+            // Only two consumers can read the packed stream: the fused norm and the next fused POST.
+            const auto * post = cgraph->nodes[i];
+            const auto * res = post->src[1];
+            if (prev >= 0 && cgraph->nodes[prev] == res && ggml_hrx_only_used_by(cgraph, res, 2) &&
+                !(res->flags & GGML_TENSOR_FLAG_INPUT) && !res->view_src && !ggml_hrx_overlap(res, post) && !ggml_hrx_overlap(res, res->src[1]) &&
+                (res->flags & post->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+                p.hc_streams[prev] |= GGML_HRX_HC_WRITE_BF16;
+                p.hc_streams[i] |= GGML_HRX_HC_READ_BF16;
+            }
+            prev = i;
+        }
+        // Compile all readers before any producer writes packed data.
+        for (int i = 0; i < n; ++i) {
+            if (p.hc_streams[i]) {
+                absorbed.clear();
+                if (ggml_hrx_fuse_dsv4_hc_deferred(ctx, cgraph, i, &absorbed) != p.last[i]) {
+                    p.hc_streams.clear();
+                    break;
+                }
+            }
+        }
+    }
+    static const char * gdn = std::getenv("GGML_HRX_GDN_PP_BF16");
+    if (gdn && gdn[0] == '1' && gdn[1] == 0) {
+        p.gdn_packed.assign(n, 0);
+        int panel = -1;
+        for (int i = 0; i < n; ++i) {
+            if (p.fusion[i] < 0) {
+                continue;
+            }
+            const auto fn = ggml_hrx_fusions[p.fusion[i]].fn;
+            if (fn == ggml_hrx_fuse_gdn_conv_panel) {
+                panel = i;
+            } else if (fn == ggml_hrx_fuse_gated_delta_net_cache && panel >= 0 &&
+                       ggml_hrx_gdn_can_pack(ctx, cgraph, i, cgraph->nodes[p.last[panel]])) {
+                p.gdn_packed[panel] = 1;
+                absorbed.clear();
+                if (ggml_hrx_fuse_gdn_conv_panel(ctx, cgraph, panel, &absorbed) == p.last[panel]) {
+                    p.gdn_packed[i] = 1;
+                } else {
+                    p.gdn_packed[panel] = 0;
+                }
+                panel = -1;
+            }
+        }
+    }
     for (int i = n - 1; i >= 0; --i) {
         p.next[i] = p.state[i] != 0 ? i : p.next[i + 1];
     }
+}
+
+bool ggml_hrx_gdn_packed(const ggml_backend_hrx_context * ctx, int i) {
+    return ctx->fuse && i >= 0 && i < (int) ctx->fuse->gdn_packed.size() && ctx->fuse->gdn_packed[i];
+}
+
+int ggml_hrx_hc_streams(const ggml_backend_hrx_context * ctx, int i) {
+    return ctx->fuse && i >= 0 && i < (int) ctx->fuse->hc_streams.size() ? ctx->fuse->hc_streams[i] : 0;
 }
 
 bool ggml_hrx_fuse_absorbed(const ggml_backend_hrx_context * ctx, int i) {
@@ -136,7 +203,7 @@ int ggml_hrx_fuse(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, in
     const ggml_hrx_fusion & f = ggml_hrx_fusions[ctx->fuse->fusion[i]];
     const int last = f.fn(ctx, cgraph, i, nullptr);
     // A fusion can still decline (for example its kernel does not compile). Then the nodes run one by one.
-    if (last < 0 && !ctx->fuse->absorbs[i]) {
+    if (last < 0 && !ctx->fuse->absorbs[i] && !ggml_hrx_hc_streams(ctx, i) && !ggml_hrx_gdn_packed(ctx, i)) {
         return -1;
     }
     if (last != ctx->fuse->last[i]) {

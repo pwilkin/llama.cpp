@@ -1,0 +1,108 @@
+// Qwen4 PLE n-gram row indices of a 4-token verify batch whose draft tokens are on the device, as
+// llm_graph_input_ple::set_input computes them on the host (n-gram 3, 8 heads per n-gram).
+// toks: the host batch tokens, only toks[0] is used. spec: spec[1..3] are the draft tokens. prev: the tokens 1 and 2
+// before toks[0] (-1 when missing). consts (i64): [m0, m1, m2, eos, vocab_0..15, offset_0..15].
+// out (i32): [token][head] row indices, then the four batch tokens.
+target.decl @ggml_wave32
+
+func.def inline @ggml_qph_tok(%k: index, %t0: i32, %s1: i32, %s2: i32, %s3: i32, %p1: i32, %p2: i32) -> (i32) {
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  // k is the token index plus 2: 0 = p2, 1 = p1, 2 = t0, 3..5 = drafts
+  %is0 = index.cmp eq, %k, %c1 : index
+  %is2 = index.cmp eq, %k, %c2 : index
+  %is3 = index.cmp eq, %k, %c3 : index
+  %is4 = index.cmp eq, %k, %c4 : index
+  %v0 = scf.select %is0, %p1, %p2 : i32
+  %v1 = scf.select %is2, %t0, %v0 : i32
+  %v2 = scf.select %is3, %s1, %v1 : i32
+  %v3 = scf.select %is4, %s2, %v2 : i32
+  %big = index.cmp ugt, %k, %c4 : index
+  %v4 = scf.select %big, %s3, %v3 : i32
+  func.return %v4 : i32
+}
+
+kernel.def target(@ggml_wave32) export("ggml_qwen4_ple_hash") @ggml_qwen4_ple_hash() {
+  %one = index.constant 1 : index
+  %wg = index.constant 64 : index
+  kernel.launch.config workgroups(%one, %one, %one) workgroup_size(%wg, %one, %one) : index
+} launch(%toks: buffer, %spec: buffer, %prev: buffer, %consts: buffer, %out: buffer) {
+  %zero = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c20 = index.constant 20 : index
+  %c64 = index.constant 64 : index
+  %t0i = kernel.workitem.id<x> : index
+  %t = index.assume %t0i [range(%t0i, 0, 63)] : index
+  %r = index.div %t, %c16 : index
+  %h = index.rem %t, %c16 : index
+  %toks_v = buffer.view %toks[%zero] : buffer -> view<4xi32>
+  %spec_v = buffer.view %spec[%zero] : buffer -> view<4xi32>
+  %prev_v = buffer.view %prev[%zero] : buffer -> view<2xi32>
+  %k_v = buffer.view %consts[%zero] : buffer -> view<36xi64>
+  %out_v = buffer.view %out[%zero] : buffer -> view<68xi32>
+  %tk0 = view.load %toks_v[%c0] : view<4xi32> -> i32
+  %sp1 = view.load %spec_v[%c1] : view<4xi32> -> i32
+  %sp2 = view.load %spec_v[%c2] : view<4xi32> -> i32
+  %sp3 = view.load %spec_v[%c3] : view<4xi32> -> i32
+  %pr1 = view.load %prev_v[%c0] : view<2xi32> -> i32
+  %pr2 = view.load %prev_v[%c1] : view<2xi32> -> i32
+  %m0 = view.load %k_v[%c0] : view<36xi64> -> i64
+  %m1 = view.load %k_v[%c1] : view<36xi64> -> i64
+  %m2 = view.load %k_v[%c2] : view<36xi64> -> i64
+  %eos = view.load %k_v[%c3] : view<36xi64> -> i64
+  %hv = index.add %h, %c4 : index
+  %ho = index.add %h, %c20 : index
+  %vocab = view.load %k_v[%hv] : view<36xi64> -> i64
+  %offs = view.load %k_v[%ho] : view<36xi64> -> i64
+  %k0 = index.add %r, %c2 : index
+  %k1 = index.add %r, %c1 : index
+  %tok32 = func.call @ggml_qph_tok(%k0, %tk0, %sp1, %sp2, %sp3, %pr1, %pr2) : (index, i32, i32, i32, i32, i32, i32) -> (i32)
+  %pred1_32 = func.call @ggml_qph_tok(%k1, %tk0, %sp1, %sp2, %sp3, %pr1, %pr2) : (index, i32, i32, i32, i32, i32, i32) -> (i32)
+  %pred2_32 = func.call @ggml_qph_tok(%r, %tk0, %sp1, %sp2, %sp3, %pr1, %pr2) : (index, i32, i32, i32, i32, i32, i32) -> (i32)
+  %tok = scalar.extsi %tok32 : i32 to i64
+  %pred1 = scalar.extsi %pred1_32 : i32 to i64
+  %pred2 = scalar.extsi %pred2_32 : i32 to i64
+  %zero64 = scalar.constant 0 : i64
+  // an EOS or a missing token cuts the context: it and everything before it read as EOS
+  %neg1 = scalar.cmpi slt, %pred1, %zero64 : i64
+  %eos1 = scalar.cmpi eq, %pred1, %eos : i64
+  %cut1 = scalar.ori %neg1, %eos1 : i1
+  %ctx1 = scf.select %cut1, %eos, %pred1 : i64
+  %neg2 = scalar.cmpi slt, %pred2, %zero64 : i64
+  %eos2 = scalar.cmpi eq, %pred2, %eos : i64
+  %bad2 = scalar.ori %neg2, %eos2 : i1
+  %cut2 = scalar.ori %cut1, %bad2 : i1
+  %ctx2 = scf.select %cut2, %eos, %pred2 : i64
+  %a = scalar.muli %tok, %m0 : i64
+  %b = scalar.muli %ctx1, %m1 : i64
+  %c = scalar.muli %ctx2, %m2 : i64
+  %mix2 = scalar.xori %a, %b : i64
+  %mix3 = scalar.xori %mix2, %c : i64
+  %tri = index.cmp uge, %h, %c8 : index
+  %mixed = scf.select %tri, %mix3, %mix2 : i64
+  %q = scalar.divui %mixed, %vocab : i64
+  %qv = scalar.muli %q, %vocab : i64
+  %rem = scalar.subi %mixed, %qv : i64
+  %row64 = scalar.addi %rem, %offs : i64
+  %row = scalar.trunci %row64 : i64 to i32
+  %oi = index.madd %r, %c16, %h : index
+  %oa = index.assume %oi [range(%oi, 0, 63)] : index
+  view.store %row, %out_v[%oa] : i32, view<68xi32>
+  %lead = index.cmp ult, %t, %c4 : index
+  scf.if %lead {
+    %kt = index.add %t, %c2 : index
+    %bt = func.call @ggml_qph_tok(%kt, %tk0, %sp1, %sp2, %sp3, %pr1, %pr2) : (index, i32, i32, i32, i32, i32, i32) -> (i32)
+    %ti = index.add %t, %c64 : index
+    %ta = index.assume %ti [range(%ti, 64, 67)] : index
+    view.store %bt, %out_v[%ta] : i32, view<68xi32>
+  }
+  kernel.return
+}

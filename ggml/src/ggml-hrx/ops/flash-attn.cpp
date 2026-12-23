@@ -675,7 +675,7 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
                             std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
                             !wide && !bias.on && n_split == 1 && waves == 4 && hg == 8 && n_seq == 1 &&
                             k->ne[0] == 256 && v->ne[0] == 256 &&
-                            n_q >= 127 && n_q <= 32768 && n_kv >= 2048 && n_kv <= 65536 && n_kv % 16 == 0 &&
+                            n_q >= 127 && n_q <= 32768 && n_kv >= 2048 && n_kv <= 131072 && n_kv % 16 == 0 &&
                             mask && m_ne2 == 1 && m_ne3 == 1 && mask->ne[0] == n_kv && mask->ne[1] == n_q &&
                             ggml_is_contiguous(mask) && ggml_hrx_offset(mask) % 32 == 0);
         const int64_t sparse_words = (n_sub + 31) / 32;
@@ -833,11 +833,15 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
         }
         // gfx1151: the fixed two-query path saved 9.4% of attention dispatch time in the 32K verifier trace.
         const char * narrow_mask = std::getenv("GGML_HRX_QSA_NARROW_MASK");
-        const bool narrow_fixed = narrow_mask && std::strcmp(narrow_mask, "1") == 0 &&
-                                  !sparse && node->src[6] && !sinks && !s_copy && !sub &&
+        const char * decode_mask = std::getenv("GGML_HRX_QSA_DECODE_MASK");
+        const bool fixed_rows = ((n_q == 2 || n_q == 3) && narrow_mask && std::strcmp(narrow_mask, "1") == 0) ||
+                                ((n_q == 1 || n_q == 4) && decode_mask && std::strcmp(decode_mask, "1") == 0);
+        const bool narrow_fixed = fixed_rows &&
+                                  !sparse && (node->src[6] || (mask && ggml_hrx_supports_qsa_rank_bitmap(ctx->device, mask))) &&
+                                  !sinks && !s_copy && !sub &&
                                   !wide && !bias.on && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
                                   n_split > 1 && waves == 4 && hg == 8 && ratio == 8 && n_seq == 1 &&
-                                  k->ne[0] == 256 && v->ne[0] == 256 && n_q == 2 && n_head == 16 && n_x == 1 &&
+                                  k->ne[0] == 256 && v->ne[0] == 256 && n_head == 16 && n_x == (n_q + 1) / 2 &&
                                   n_kv >= 2048 && n_kv <= 65536 && n_kv % 16 == 0 &&
                                   mask && m_ne2 == 1 && m_ne3 == 1 && mask->ne[0] == n_kv && mask->ne[1] == n_q &&
                                   ggml_is_contiguous(mask) && ggml_hrx_offset(mask) % 8 == 0;
@@ -863,7 +867,15 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
                 desc.config.push_back({ "ggml.flash_attn.qsa_k256", k256 ? "1" : "0" });
             }
             if (!sparse) {
-                desc.config.push_back({ "ggml.flash_attn.qsa_narrow_fixed", narrow_fixed ? "1" : "0" });
+                static const char * skip = std::getenv("GGML_HRX_QSA_SKIP_K");
+                const bool skip_k = narrow_fixed && n_kv >= 8192 && skip && std::strcmp(skip, "1") == 0;
+                // On gfx1151 staging the two masks cut 33024-key QSA from 39 to 36 us at one query and 139 to 130 us at four.
+                // Recheck the 128-tile limit if the split size changes.
+                // Qwen4 on gfx1151 at 32K: staging the two masks saved 61 us across ten layers. Recheck if the tile size changes.
+                static const char * stage_mask = std::getenv("GGML_HRX_QSA_STAGE_MASK");
+                const bool stage = skip_k && !read_packed_v && chunk <= 128 && stage_mask && std::strcmp(stage_mask, "1") == 0;
+                desc.config.push_back({ "ggml.flash_attn.qsa_skip_k", stage ? "2" : skip_k ? "1" : "0" });
+                desc.config.push_back({ "ggml.flash_attn.qsa_narrow_fixed", narrow_fixed ? std::to_string(n_q) : "0" });
                 desc.config.push_back({ "ggml.flash_attn.qsa_narrow_packed_v", narrow_packed_v ? "1" : "0" });
             }
             return ggml_hrx_get_kernel(ctx->device, desc);
@@ -906,6 +918,12 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
             ggml_hrx_kernel_desc gdesc;
             gdesc.file   = "flash_attn/flash_attn_ext_reduce_f32.loom";
             gdesc.symbol = "ggml_flash_attn_ext_reduce_gate_f32";
+            const char * fast = std::getenv("GGML_HRX_QSA_REDUCE");
+            if (narrow_fixed && n_split >= 28 && n_split <= 32 && gate->nb[1] == 512 * sizeof(float) &&
+                fast && std::strcmp(fast, "1") == 0) {
+                gdesc.symbol = "ggml_flash_attn_ext_reduce_gate_256";
+                gdesc.config = { { "ggml.flash_attn.splits", std::to_string(n_split) } };
+            }
             ggml_hrx_kernel * gated = ggml_hrx_get_kernel(ctx->device, gdesc);
             const int64_t gate_s1 = (int64_t) (gate->nb[1] / sizeof(float));
             return ggml_hrx_dispatch(ctx, gated, { n_rows },

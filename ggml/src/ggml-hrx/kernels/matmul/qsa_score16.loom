@@ -1,0 +1,440 @@
+// Three or four QSA queries with four heads each. Keep the ascending K order of the F32 tiled kernel.
+config.decl @ggml.qsa_score.cols : %value: index where [range(%value, 12, 16)]
+target.decl @ggml_wave32
+
+kernel.def target(@ggml_wave32) export("ggml_qsa_score16") @ggml_qsa_score16(%m: index) {
+  %c1 = index.constant 1 : index
+  %c64 = index.constant 64 : index
+  %wg = index.constant 128 : index
+  %n = index.div %m, %c64 : index
+  kernel.launch.config workgroups(%n, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%m_in: index, %w: buffer, %x: buffer, %d: buffer) {
+  %m = index.assume %m_in [range(%m_in, 512, 16384), multiple_of(%m_in, 64)] : index
+  %off = index.constant 0 : offset
+  %bw = index.constant 8192 : offset
+  %bx = index.constant 2048 : offset
+  %sw = buffer.alloca<workgroup> align(16) %bw : buffer
+  %sx = buffer.alloca<workgroup> align(16) %bx : buffer
+  %ws = buffer.view %sw[%off] : buffer -> view<32x64xf32>
+  %xs = buffer.view %sx[%off] : buffer -> view<32x16xf32>
+  %wv = buffer.view %w[%off] : buffer -> view<[%m]x128xf32>
+  %cols = config.get @ggml.qsa_score.cols : index
+  %xv = buffer.view %x[%off] : buffer -> view<[%cols]x128xf32>
+  %dv = buffer.view %d[%off] : buffer -> view<[%cols]x[%m]xf32>
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c48 = index.constant 48 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %zero = vector.splatf 0.0 : vector<4xf32>
+  %wg = kernel.workgroup.id<x> : index
+  %wi = kernel.workitem.id<x> : index
+  %base = index.mul %wg, %c64 : index
+  %col = index.div %wi, %c8 : index
+  %last = index.sub %cols, %c1 : index
+  %capped = index.min %col, %last : index
+  %input_col = index.assume %capped [range(%capped, 0, 15), lt(%capped, %cols)] : index
+  %lane = index.rem %wi, %c8 : index
+  %k4 = index.mul %lane, %c4 : index
+  %half = index.div %wi, %c16 : index
+  %r = index.rem %wi, %c16 : index
+  %row = index.mul %r, %c4 : index
+  %col1 = index.add %half, %c8 : index
+  %dest0 = index.add %base, %row : index
+  %limit = index.sub %m, %c4 : index
+  %dest = index.assume %dest0 [range(%dest0, 0, 16380), le(%dest0, %limit)] : index
+  %a, %b = scf.for %ks = [%c0 to %c128 step %c32](%s0 = %zero : vector<4xf32>, %s1 = %zero : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>) {
+    %start = index.add %ks, %k4 : index
+    %kk = index.assume %start [range(%start, 0, 124)] : index
+    %xx = vector.load %xv[%input_col, %kk] : view<[%cols]x128xf32> -> vector<4xf32>
+    %sr0 = index.add %col, %c0 : index
+    %gr0 = index.add %base, %sr0 : index
+    %gi0 = index.assume %gr0 [range(%gr0, 0, 16383), lt(%gr0, %m)] : index
+    %ww0 = vector.load %wv[%gi0, %kk] : view<[%m]x128xf32> -> vector<4xf32>
+    %sr1 = index.add %col, %c16 : index
+    %gr1 = index.add %base, %sr1 : index
+    %gi1 = index.assume %gr1 [range(%gr1, 0, 16383), lt(%gr1, %m)] : index
+    %ww1 = vector.load %wv[%gi1, %kk] : view<[%m]x128xf32> -> vector<4xf32>
+    %sr2 = index.add %col, %c32 : index
+    %gr2 = index.add %base, %sr2 : index
+    %gi2 = index.assume %gr2 [range(%gr2, 0, 16383), lt(%gr2, %m)] : index
+    %ww2 = vector.load %wv[%gi2, %kk] : view<[%m]x128xf32> -> vector<4xf32>
+    %sr3 = index.add %col, %c48 : index
+    %gr3 = index.add %base, %sr3 : index
+    %gi3 = index.assume %gr3 [range(%gr3, 0, 16383), lt(%gr3, %m)] : index
+    %ww3 = vector.load %wv[%gi3, %kk] : view<[%m]x128xf32> -> vector<4xf32>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    // Rotate each four-value group to spread the transpose stores across LDS banks.
+    %sum0 = index.add %sr0, %k4 : index
+    %shift0 = index.rem %sum0, %c64 : index
+    %sum1 = index.add %sr1, %k4 : index
+    %shift1 = index.rem %sum1, %c64 : index
+    %sum2 = index.add %sr2, %k4 : index
+    %shift2 = index.rem %sum2, %c64 : index
+    %sum3 = index.add %sr3, %k4 : index
+    %shift3 = index.rem %sum3, %c64 : index
+    %p0 = index.add %k4, %c0 : index
+    %v00 = vector.extract %ww0[0] : vector<4xf32> -> f32
+    view.store %v00, %ws[%p0, %shift0] : f32, view<32x64xf32>
+    %v10 = vector.extract %ww1[0] : vector<4xf32> -> f32
+    view.store %v10, %ws[%p0, %shift1] : f32, view<32x64xf32>
+    %v20 = vector.extract %ww2[0] : vector<4xf32> -> f32
+    view.store %v20, %ws[%p0, %shift2] : f32, view<32x64xf32>
+    %v30 = vector.extract %ww3[0] : vector<4xf32> -> f32
+    view.store %v30, %ws[%p0, %shift3] : f32, view<32x64xf32>
+    %v40 = vector.extract %xx[0] : vector<4xf32> -> f32
+    view.store %v40, %xs[%p0, %col] : f32, view<32x16xf32>
+    %p1 = index.add %k4, %c1 : index
+    %v01 = vector.extract %ww0[1] : vector<4xf32> -> f32
+    view.store %v01, %ws[%p1, %shift0] : f32, view<32x64xf32>
+    %v11 = vector.extract %ww1[1] : vector<4xf32> -> f32
+    view.store %v11, %ws[%p1, %shift1] : f32, view<32x64xf32>
+    %v21 = vector.extract %ww2[1] : vector<4xf32> -> f32
+    view.store %v21, %ws[%p1, %shift2] : f32, view<32x64xf32>
+    %v31 = vector.extract %ww3[1] : vector<4xf32> -> f32
+    view.store %v31, %ws[%p1, %shift3] : f32, view<32x64xf32>
+    %v41 = vector.extract %xx[1] : vector<4xf32> -> f32
+    view.store %v41, %xs[%p1, %col] : f32, view<32x16xf32>
+    %p2 = index.add %k4, %c2 : index
+    %v02 = vector.extract %ww0[2] : vector<4xf32> -> f32
+    view.store %v02, %ws[%p2, %shift0] : f32, view<32x64xf32>
+    %v12 = vector.extract %ww1[2] : vector<4xf32> -> f32
+    view.store %v12, %ws[%p2, %shift1] : f32, view<32x64xf32>
+    %v22 = vector.extract %ww2[2] : vector<4xf32> -> f32
+    view.store %v22, %ws[%p2, %shift2] : f32, view<32x64xf32>
+    %v32 = vector.extract %ww3[2] : vector<4xf32> -> f32
+    view.store %v32, %ws[%p2, %shift3] : f32, view<32x64xf32>
+    %v42 = vector.extract %xx[2] : vector<4xf32> -> f32
+    view.store %v42, %xs[%p2, %col] : f32, view<32x16xf32>
+    %p3 = index.add %k4, %c3 : index
+    %v03 = vector.extract %ww0[3] : vector<4xf32> -> f32
+    view.store %v03, %ws[%p3, %shift0] : f32, view<32x64xf32>
+    %v13 = vector.extract %ww1[3] : vector<4xf32> -> f32
+    view.store %v13, %ws[%p3, %shift1] : f32, view<32x64xf32>
+    %v23 = vector.extract %ww2[3] : vector<4xf32> -> f32
+    view.store %v23, %ws[%p3, %shift2] : f32, view<32x64xf32>
+    %v33 = vector.extract %ww3[3] : vector<4xf32> -> f32
+    view.store %v33, %ws[%p3, %shift3] : f32, view<32x64xf32>
+    %v43 = vector.extract %xx[3] : vector<4xf32> -> f32
+    view.store %v43, %xs[%p3, %col] : f32, view<32x16xf32>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %r0, %r1 = scf.for %k = [%c0 to %c32 step %c1](%a0 = %s0 : vector<4xf32>, %a1 = %s1 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>) unroll {
+      %g = index.div %k, %c4 : index
+      %d0 = index.add %r, %g : index
+      %d1 = index.rem %d0, %c16 : index
+      %rot = index.mul %d1, %c4 : index
+      %u = vector.load %ws[%k, %rot] : view<32x64xf32> -> vector<4xf32>
+      %x0 = view.load %xs[%k, %half] : view<32x16xf32> -> f32
+      %x1 = view.load %xs[%k, %col1] : view<32x16xf32> -> f32
+      %q0 = vector.splat %x0 : vector<4xf32>
+      %q1 = vector.splat %x1 : vector<4xf32>
+      %n0 = vector.fmaf %u, %q0, %a0 : vector<4xf32>
+      %n1 = vector.fmaf %u, %q1, %a1 : vector<4xf32>
+      scf.yield %n0, %n1 : vector<4xf32>, vector<4xf32>
+    }
+    scf.yield %r0, %r1 : vector<4xf32>, vector<4xf32>
+  }
+  vector.store %a, %dv[%half, %dest] : vector<4xf32>, view<[%cols]x[%m]xf32>
+  %valid = index.cmp ult, %col1, %cols : index
+  scf.if %valid {
+    %out_col = index.assume %col1 [range(%col1, 8, 15), lt(%col1, %cols)] : index
+    vector.store %b, %dv[%out_col, %dest] : vector<4xf32>, view<[%cols]x[%m]xf32>
+  }
+  kernel.return
+}
+
+config.decl @ggml.qsa_score.queries : %value: index where [range(%value, 1, 2)]
+
+// Each half wave computes one key in the reduction order of ggml_mul_mat_vec_f.
+kernel.def target(@ggml_wave32) export("ggml_qsa_sum8") @ggml_qsa_sum8(%m: index) {
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %wg = index.constant 64 : index
+  %n = index.div %m, %c4 : index
+  kernel.launch.config workgroups(%n, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%m_in: index, %w: buffer, %x: buffer, %d: buffer) {
+  %m = index.assume %m_in [range(%m_in, 512, 16384), multiple_of(%m_in, 64)] : index
+  %queries = config.get @ggml.qsa_score.queries : index
+  %off = index.constant 0 : offset
+  %wv = buffer.view %w[%off] : buffer -> view<[%m]x128xf32>
+  %xv = buffer.view %x[%off] : buffer -> view<[%queries]x4x128xf32>
+  %dv = buffer.view %d[%off] : buffer -> view<[%queries]x[%m]xf32>
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %z = scalar.constant 0.0 : f32
+  %z8 = vector.splatf 0.0 : vector<8xf32>
+  %wg = kernel.workgroup.id<x> : index
+  %wi = kernel.workitem.id<x> : index
+  %local = index.div %wi, %c16 : index
+  %lane = index.rem %wi, %c16 : index
+  %k = index.mul %lane, %c8 : index
+  %row0 = index.madd %wg, %c4, %local : index
+  %row = index.assume %row0 [range(%row0, 0, 16383), lt(%row0, %m)] : index
+  %writer = index.cmp eq, %lane, %c0 : index
+  %key = vector.load %wv[%row, %k] : view<[%m]x128xf32> -> vector<8xf32>
+  scf.for %i = [%c0 to %queries step %c1] unroll {
+    %qi = index.assume %i [range(%i, 0, 1), lt(%i, %queries)] : index
+    %x0 = vector.load %xv[%qi, %c0, %k] : view<[%queries]x4x128xf32> -> vector<8xf32>
+    %v0 = vector.fmaf %key, %x0, %z8 : vector<8xf32>
+    %p0 = vector.reduce<addf> %v0, %z : vector<8xf32>, f32
+    %s0 = kernel.subgroup.reduce<addf> %p0 {cluster_size = 16} : f32
+    %a0 = scalar.addf %z, %s0 : f32
+    %pos0 = scalar.cmpf ogt, %a0, %z : f32
+    %h0 = scf.select %pos0, %a0, %z : f32
+    %x1 = vector.load %xv[%qi, %c1, %k] : view<[%queries]x4x128xf32> -> vector<8xf32>
+    %v1 = vector.fmaf %key, %x1, %z8 : vector<8xf32>
+    %p1 = vector.reduce<addf> %v1, %z : vector<8xf32>, f32
+    %s1 = kernel.subgroup.reduce<addf> %p1 {cluster_size = 16} : f32
+    %a1 = scalar.addf %z, %s1 : f32
+    %pos1 = scalar.cmpf ogt, %a1, %z : f32
+    %h1 = scf.select %pos1, %a1, %z : f32
+    %x2 = vector.load %xv[%qi, %c2, %k] : view<[%queries]x4x128xf32> -> vector<8xf32>
+    %v2 = vector.fmaf %key, %x2, %z8 : vector<8xf32>
+    %p2 = vector.reduce<addf> %v2, %z : vector<8xf32>, f32
+    %s2 = kernel.subgroup.reduce<addf> %p2 {cluster_size = 16} : f32
+    %a2 = scalar.addf %z, %s2 : f32
+    %pos2 = scalar.cmpf ogt, %a2, %z : f32
+    %h2 = scf.select %pos2, %a2, %z : f32
+    %x3 = vector.load %xv[%qi, %c3, %k] : view<[%queries]x4x128xf32> -> vector<8xf32>
+    %v3 = vector.fmaf %key, %x3, %z8 : vector<8xf32>
+    %p3 = vector.reduce<addf> %v3, %z : vector<8xf32>, f32
+    %s3 = kernel.subgroup.reduce<addf> %p3 {cluster_size = 16} : f32
+    %a3 = scalar.addf %z, %s3 : f32
+    %pos3 = scalar.cmpf ogt, %a3, %z : f32
+    %h3 = scf.select %pos3, %a3, %z : f32
+    %sum01 = scalar.addf %h0, %h1 : f32
+    %sum012 = scalar.addf %sum01, %h2 : f32
+    %sum = scalar.addf %sum012, %h3 : f32
+    scf.if %writer {
+      view.store %sum, %dv[%qi, %row] : f32, view<[%queries]x[%m]xf32>
+    }
+  }
+  kernel.return
+}
+
+// Four adjacent heads per thread. Keep the ascending K order of the tiled scorer.
+kernel.def target(@ggml_wave32) export("ggml_qsa_sum16") @ggml_qsa_sum16(%m: index) {
+  %c1 = index.constant 1 : index
+  %c64 = index.constant 64 : index
+  %wg = index.constant 64 : index
+  %n = index.div %m, %c64 : index
+  kernel.launch.config workgroups(%n, %c1, %c1) workgroup_size(%wg, %c1, %c1) : index
+} launch(%m_in: index, %w: buffer, %x: buffer, %d: buffer) {
+  %m = index.assume %m_in [range(%m_in, 512, 16384), multiple_of(%m_in, 64)] : index
+  %off = index.constant 0 : offset
+  %bw = index.constant 8192 : offset
+  %bx = index.constant 2048 : offset
+  %sw = buffer.alloca<workgroup> align(16) %bw : buffer
+  %sx = buffer.alloca<workgroup> align(16) %bx : buffer
+  %ws = buffer.view %sw[%off] : buffer -> view<32x64xf32>
+  %xs = buffer.view %sx[%off] : buffer -> view<32x16xf32>
+  %wv = buffer.view %w[%off] : buffer -> view<[%m]x128xf32>
+  %cols = config.get @ggml.qsa_score.cols : index
+  %xv = buffer.view %x[%off] : buffer -> view<[%cols]x128xf32>
+  %four = index.constant 4 : index
+  %queries = index.div %cols, %four : index
+  %dv = buffer.view %d[%off] : buffer -> view<[%queries]x[%m]xf32>
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c5 = index.constant 5 : index
+  %c6 = index.constant 6 : index
+  %c7 = index.constant 7 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c48 = index.constant 48 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %zero = vector.splatf 0.0 : vector<4xf32>
+  %wg = kernel.workgroup.id<x> : index
+  %wi = kernel.workitem.id<x> : index
+  %base = index.mul %wg, %c64 : index
+  %col = index.div %wi, %c4 : index
+  %last = index.sub %cols, %c1 : index
+  %lane = index.rem %wi, %c4 : index
+  %k4 = index.mul %lane, %c8 : index
+  %half = index.div %wi, %c16 : index
+  %r = index.rem %wi, %c16 : index
+  %row = index.mul %r, %c4 : index
+  %dest0 = index.add %base, %row : index
+  %limit = index.sub %m, %c4 : index
+  %dest = index.assume %dest0 [range(%dest0, 0, 16380), le(%dest0, %limit)] : index
+  %out0 = index.mul %half, %c4 : index
+  %out1 = index.add %out0, %c1 : index
+  %out2 = index.add %out0, %c2 : index
+  %out3 = index.add %out0, %c3 : index
+  %res0, %res1, %res2, %res3 = scf.for %ks = [%c0 to %c128 step %c32](%s0 = %zero : vector<4xf32>, %s1 = %zero : vector<4xf32>, %s2 = %zero : vector<4xf32>, %s3 = %zero : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+    %start = index.add %ks, %k4 : index
+    %kk = index.assume %start [range(%start, 0, 120)] : index
+    %capped = index.min %col, %last : index
+    %input_col = index.assume %capped [range(%capped, 0, 15), lt(%capped, %cols)] : index
+    %xx = vector.load %xv[%input_col, %kk] : view<[%cols]x128xf32> -> vector<8xf32>
+    %sr0 = index.add %col, %c0 : index
+    %gr0 = index.add %base, %sr0 : index
+    %gi0 = index.assume %gr0 [range(%gr0, 0, 16383), lt(%gr0, %m)] : index
+    %ww0 = vector.load %wv[%gi0, %kk] : view<[%m]x128xf32> -> vector<8xf32>
+    %sum0 = index.add %sr0, %k4 : index
+    %shift0 = index.rem %sum0, %c64 : index
+    %sr1 = index.add %col, %c16 : index
+    %gr1 = index.add %base, %sr1 : index
+    %gi1 = index.assume %gr1 [range(%gr1, 0, 16383), lt(%gr1, %m)] : index
+    %ww1 = vector.load %wv[%gi1, %kk] : view<[%m]x128xf32> -> vector<8xf32>
+    %sum1 = index.add %sr1, %k4 : index
+    %shift1 = index.rem %sum1, %c64 : index
+    %sr2 = index.add %col, %c32 : index
+    %gr2 = index.add %base, %sr2 : index
+    %gi2 = index.assume %gr2 [range(%gr2, 0, 16383), lt(%gr2, %m)] : index
+    %ww2 = vector.load %wv[%gi2, %kk] : view<[%m]x128xf32> -> vector<8xf32>
+    %sum2 = index.add %sr2, %k4 : index
+    %shift2 = index.rem %sum2, %c64 : index
+    %sr3 = index.add %col, %c48 : index
+    %gr3 = index.add %base, %sr3 : index
+    %gi3 = index.assume %gr3 [range(%gr3, 0, 16383), lt(%gr3, %m)] : index
+    %ww3 = vector.load %wv[%gi3, %kk] : view<[%m]x128xf32> -> vector<8xf32>
+    %sum3 = index.add %sr3, %k4 : index
+    %shift3 = index.rem %sum3, %c64 : index
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %p0 = index.add %k4, %c0 : index
+    %v0_0 = vector.extract %ww0[0] : vector<8xf32> -> f32
+    view.store %v0_0, %ws[%p0, %shift0] : f32, view<32x64xf32>
+    %v1_0 = vector.extract %ww1[0] : vector<8xf32> -> f32
+    view.store %v1_0, %ws[%p0, %shift1] : f32, view<32x64xf32>
+    %v2_0 = vector.extract %ww2[0] : vector<8xf32> -> f32
+    view.store %v2_0, %ws[%p0, %shift2] : f32, view<32x64xf32>
+    %v3_0 = vector.extract %ww3[0] : vector<8xf32> -> f32
+    view.store %v3_0, %ws[%p0, %shift3] : f32, view<32x64xf32>
+    %v4_0 = vector.extract %xx[0] : vector<8xf32> -> f32
+    view.store %v4_0, %xs[%p0, %col] : f32, view<32x16xf32>
+    %p1 = index.add %k4, %c1 : index
+    %v0_1 = vector.extract %ww0[1] : vector<8xf32> -> f32
+    view.store %v0_1, %ws[%p1, %shift0] : f32, view<32x64xf32>
+    %v1_1 = vector.extract %ww1[1] : vector<8xf32> -> f32
+    view.store %v1_1, %ws[%p1, %shift1] : f32, view<32x64xf32>
+    %v2_1 = vector.extract %ww2[1] : vector<8xf32> -> f32
+    view.store %v2_1, %ws[%p1, %shift2] : f32, view<32x64xf32>
+    %v3_1 = vector.extract %ww3[1] : vector<8xf32> -> f32
+    view.store %v3_1, %ws[%p1, %shift3] : f32, view<32x64xf32>
+    %v4_1 = vector.extract %xx[1] : vector<8xf32> -> f32
+    view.store %v4_1, %xs[%p1, %col] : f32, view<32x16xf32>
+    %p2 = index.add %k4, %c2 : index
+    %v0_2 = vector.extract %ww0[2] : vector<8xf32> -> f32
+    view.store %v0_2, %ws[%p2, %shift0] : f32, view<32x64xf32>
+    %v1_2 = vector.extract %ww1[2] : vector<8xf32> -> f32
+    view.store %v1_2, %ws[%p2, %shift1] : f32, view<32x64xf32>
+    %v2_2 = vector.extract %ww2[2] : vector<8xf32> -> f32
+    view.store %v2_2, %ws[%p2, %shift2] : f32, view<32x64xf32>
+    %v3_2 = vector.extract %ww3[2] : vector<8xf32> -> f32
+    view.store %v3_2, %ws[%p2, %shift3] : f32, view<32x64xf32>
+    %v4_2 = vector.extract %xx[2] : vector<8xf32> -> f32
+    view.store %v4_2, %xs[%p2, %col] : f32, view<32x16xf32>
+    %p3 = index.add %k4, %c3 : index
+    %v0_3 = vector.extract %ww0[3] : vector<8xf32> -> f32
+    view.store %v0_3, %ws[%p3, %shift0] : f32, view<32x64xf32>
+    %v1_3 = vector.extract %ww1[3] : vector<8xf32> -> f32
+    view.store %v1_3, %ws[%p3, %shift1] : f32, view<32x64xf32>
+    %v2_3 = vector.extract %ww2[3] : vector<8xf32> -> f32
+    view.store %v2_3, %ws[%p3, %shift2] : f32, view<32x64xf32>
+    %v3_3 = vector.extract %ww3[3] : vector<8xf32> -> f32
+    view.store %v3_3, %ws[%p3, %shift3] : f32, view<32x64xf32>
+    %v4_3 = vector.extract %xx[3] : vector<8xf32> -> f32
+    view.store %v4_3, %xs[%p3, %col] : f32, view<32x16xf32>
+    %p4 = index.add %k4, %c4 : index
+    %v0_4 = vector.extract %ww0[4] : vector<8xf32> -> f32
+    view.store %v0_4, %ws[%p4, %shift0] : f32, view<32x64xf32>
+    %v1_4 = vector.extract %ww1[4] : vector<8xf32> -> f32
+    view.store %v1_4, %ws[%p4, %shift1] : f32, view<32x64xf32>
+    %v2_4 = vector.extract %ww2[4] : vector<8xf32> -> f32
+    view.store %v2_4, %ws[%p4, %shift2] : f32, view<32x64xf32>
+    %v3_4 = vector.extract %ww3[4] : vector<8xf32> -> f32
+    view.store %v3_4, %ws[%p4, %shift3] : f32, view<32x64xf32>
+    %v4_4 = vector.extract %xx[4] : vector<8xf32> -> f32
+    view.store %v4_4, %xs[%p4, %col] : f32, view<32x16xf32>
+    %p5 = index.add %k4, %c5 : index
+    %v0_5 = vector.extract %ww0[5] : vector<8xf32> -> f32
+    view.store %v0_5, %ws[%p5, %shift0] : f32, view<32x64xf32>
+    %v1_5 = vector.extract %ww1[5] : vector<8xf32> -> f32
+    view.store %v1_5, %ws[%p5, %shift1] : f32, view<32x64xf32>
+    %v2_5 = vector.extract %ww2[5] : vector<8xf32> -> f32
+    view.store %v2_5, %ws[%p5, %shift2] : f32, view<32x64xf32>
+    %v3_5 = vector.extract %ww3[5] : vector<8xf32> -> f32
+    view.store %v3_5, %ws[%p5, %shift3] : f32, view<32x64xf32>
+    %v4_5 = vector.extract %xx[5] : vector<8xf32> -> f32
+    view.store %v4_5, %xs[%p5, %col] : f32, view<32x16xf32>
+    %p6 = index.add %k4, %c6 : index
+    %v0_6 = vector.extract %ww0[6] : vector<8xf32> -> f32
+    view.store %v0_6, %ws[%p6, %shift0] : f32, view<32x64xf32>
+    %v1_6 = vector.extract %ww1[6] : vector<8xf32> -> f32
+    view.store %v1_6, %ws[%p6, %shift1] : f32, view<32x64xf32>
+    %v2_6 = vector.extract %ww2[6] : vector<8xf32> -> f32
+    view.store %v2_6, %ws[%p6, %shift2] : f32, view<32x64xf32>
+    %v3_6 = vector.extract %ww3[6] : vector<8xf32> -> f32
+    view.store %v3_6, %ws[%p6, %shift3] : f32, view<32x64xf32>
+    %v4_6 = vector.extract %xx[6] : vector<8xf32> -> f32
+    view.store %v4_6, %xs[%p6, %col] : f32, view<32x16xf32>
+    %p7 = index.add %k4, %c7 : index
+    %v0_7 = vector.extract %ww0[7] : vector<8xf32> -> f32
+    view.store %v0_7, %ws[%p7, %shift0] : f32, view<32x64xf32>
+    %v1_7 = vector.extract %ww1[7] : vector<8xf32> -> f32
+    view.store %v1_7, %ws[%p7, %shift1] : f32, view<32x64xf32>
+    %v2_7 = vector.extract %ww2[7] : vector<8xf32> -> f32
+    view.store %v2_7, %ws[%p7, %shift2] : f32, view<32x64xf32>
+    %v3_7 = vector.extract %ww3[7] : vector<8xf32> -> f32
+    view.store %v3_7, %ws[%p7, %shift3] : f32, view<32x64xf32>
+    %v4_7 = vector.extract %xx[7] : vector<8xf32> -> f32
+    view.store %v4_7, %xs[%p7, %col] : f32, view<32x16xf32>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %r0, %r1, %r2, %r3 = scf.for %k = [%c0 to %c32 step %c1](%a0 = %s0 : vector<4xf32>, %a1 = %s1 : vector<4xf32>, %a2 = %s2 : vector<4xf32>, %a3 = %s3 : vector<4xf32>) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) unroll {
+      %g = index.div %k, %c8 : index
+      %delta = index.mul %g, %c2 : index
+      %d0 = index.add %r, %delta : index
+      %d1 = index.rem %d0, %c16 : index
+      %rot = index.mul %d1, %c4 : index
+      %u = vector.load %ws[%k, %rot] : view<32x64xf32> -> vector<4xf32>
+      %x0 = view.load %xs[%k, %out0] : view<32x16xf32> -> f32
+      %q0 = vector.splat %x0 : vector<4xf32>
+      %n0 = vector.fmaf %u, %q0, %a0 : vector<4xf32>
+      %x1 = view.load %xs[%k, %out1] : view<32x16xf32> -> f32
+      %q1 = vector.splat %x1 : vector<4xf32>
+      %n1 = vector.fmaf %u, %q1, %a1 : vector<4xf32>
+      %x2 = view.load %xs[%k, %out2] : view<32x16xf32> -> f32
+      %q2 = vector.splat %x2 : vector<4xf32>
+      %n2 = vector.fmaf %u, %q2, %a2 : vector<4xf32>
+      %x3 = view.load %xs[%k, %out3] : view<32x16xf32> -> f32
+      %q3 = vector.splat %x3 : vector<4xf32>
+      %n3 = vector.fmaf %u, %q3, %a3 : vector<4xf32>
+      scf.yield %n0, %n1, %n2, %n3 : vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>
+    }
+    scf.yield %r0, %r1, %r2, %r3 : vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>
+  }
+  %valid = index.cmp ult, %half, %queries : index
+  scf.if %valid {
+    %out = index.assume %half [range(%half, 0, 3), lt(%half, %queries)] : index
+    %positive0 = vector.cmpf ogt, %res0, %zero : vector<4xf32> -> vector<4xi1>
+    %head0 = vector.select %positive0, %res0, %zero : vector<4xf32>
+    %positive1 = vector.cmpf ogt, %res1, %zero : vector<4xf32> -> vector<4xi1>
+    %head1 = vector.select %positive1, %res1, %zero : vector<4xf32>
+    %positive2 = vector.cmpf ogt, %res2, %zero : vector<4xf32> -> vector<4xi1>
+    %head2 = vector.select %positive2, %res2, %zero : vector<4xf32>
+    %positive3 = vector.cmpf ogt, %res3, %zero : vector<4xf32> -> vector<4xi1>
+    %head3 = vector.select %positive3, %res3, %zero : vector<4xf32>
+    %sum01 = vector.addf %head0, %head1 : vector<4xf32>
+    %sum012 = vector.addf %sum01, %head2 : vector<4xf32>
+    %sum = vector.addf %sum012, %head3 : vector<4xf32>
+    vector.store %sum, %dv[%out, %dest] : vector<4xf32>, view<[%queries]x[%m]xf32>
+  }
+  kernel.return
+}

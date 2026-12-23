@@ -1,0 +1,200 @@
+// Each group of 16 lanes computes a gate row and an up row in the same order as mul_mat_vec_group.
+// On gfx1151, four rows per workgroup took 11.18 us for one column vs 13.19 us for grouped projections and SwiGLU.
+config.decl @ggml.mul_mat.vec_cols : %value: index where [range(%value, 1, 4)]
+config.decl @ggml.shexp.scalar : %value: index where [range(%value, 0, 1)]
+target.decl @ggml_wave32
+
+template.decl @ggml.weight.offsets16(%wtype: index, %part: index) -> (index, index, index, index)
+template.decl @ggml.weight.part16(%wtype: index, %weight: buffer, %sb_byte: offset, %part: index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, index, index, index, index)
+template.decl @ggml.weight.superblock(%wtype: index) -> (offset, offset, index)
+func.decl @ggml_hrx_mv_xload(%use: i1, %input: buffer, %x_base: index, %sb: index, %o0: index, %o1: index, %o2: index, %o3: index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+func.decl @ggml_hrx_mv_dot16(%use: i1, %w0: vector<4xf32>, %w1: vector<4xf32>, %w2: vector<4xf32>, %w3: vector<4xf32>, %x0: vector<4xf32>, %x1: vector<4xf32>, %x2: vector<4xf32>, %x3: vector<4xf32>) -> (f32)
+
+func.decl @ggml_hrx_swiglu(%x: f32, %g: f32) -> (f32)
+
+func.def inline @ggml_shexp_tile(%gate: buffer, %up: buffer, %input: buffer, %dst: buffer, %scale: buffer, %logits: buffer, %t: index, %wg: index, %tile: index) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %rows = index.constant 512 : index
+  %c2048 = index.constant 2048 : index
+  %b2176 = index.constant 2176 : offset
+  %b272 = index.constant 272 : offset
+  %b0 = index.constant 0 : offset
+  %zero = scalar.constant 0.0 : f32
+  %w = config.get @ggml.mul_mat.vec_cols : index
+  %out_items = index.mul %w, %rows : index
+  %idx = index.div %t, %c16 : index
+  %part = index.rem %t, %c16 : index
+  // The first workgroup handles the optional F32 projection. Each 16-lane group computes one column.
+  %extra = config.get @ggml.shexp.scalar : index
+  %scalar = index.cmp ult, %wg, %extra : index
+  scf.if %scalar {
+    %offset = index.constant 1024 : offset
+    %on = scalar.constant true : i1
+    %last = index.sub %w, %c1 : index
+    %col = index.min %idx, %last : index
+    %base = index.mul %col, %c2048 : index
+    %o0, %o1, %o2, %o3 = template.apply<@ggml.weight.offsets16>(%c0, %part) : (index, index) -> (index, index, index, index)
+    %sum = scf.for %sb = [%c0 to %c8 step %c1](%acc = %zero : f32) -> (f32) pipeline(%c2) {
+      %at = index.scale %sb, %offset : index, offset -> offset
+      %a0, %a1, %a2, %a3, %q0, %q1, %q2, %q3 = template.apply<@ggml.weight.part16>(%c0, %scale, %at, %part) : (index, buffer, offset, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, index, index, index, index)
+      %b0x, %b1x, %b2x, %b3x = func.call @ggml_hrx_mv_xload(%on, %input, %base, %sb, %o0, %o1, %o2, %o3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+      %dot = func.call @ggml_hrx_mv_dot16(%on, %a0, %a1, %a2, %a3, %b0x, %b1x, %b2x, %b3x) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %next = scalar.addf %acc, %dot : f32
+      scf.yield %next : f32
+    }
+    %valid = index.cmp ult, %idx, %w : index
+    %first = index.cmp eq, %part, %c0 : index
+    %store = scalar.andi %first, %valid : i1
+    scf.if %store {
+      %gate_out = buffer.view %logits[%b0] : buffer -> view<[%w]xf32>
+      view.store %sum, %gate_out[%idx] : f32, view<[%w]xf32>
+    }
+  } else {
+    %group = index.sub %wg, %extra : index
+    %row = index.madd %group, %tile, %idx : index
+    %wrow = index.scale %row, %b2176 : index, offset -> offset
+    %type = index.constant 4 : index
+    %out = buffer.view %dst[%b0] : buffer -> view<[%out_items]xf32>
+    %o0, %o1, %o2, %o3 = template.apply<@ggml.weight.offsets16>(%type, %part) : (index, index) -> (index, index, index, index)
+    %g0, %g1, %g2, %g3, %u0, %u1, %u2, %u3 = scf.for %sb = [%c0 to %c8 step %c1](%accg0 = %zero : f32, %accg1 = %zero : f32, %accg2 = %zero : f32, %accg3 = %zero : f32, %accu0 = %zero : f32, %accu1 = %zero : f32, %accu2 = %zero : f32, %accu3 = %zero : f32) -> (f32, f32, f32, f32, f32, f32, f32, f32) pipeline(%c2) {
+      %sb_byte = index.scale %sb, %b272 : index, offset -> offset
+      %load = index.add %wrow, %sb_byte : offset
+      %use0 = index.cmp ult, %c0, %w : index
+      %base0 = index.mul %c0, %c2048 : index
+      %x00, %x01, %x02, %x03 = func.call @ggml_hrx_mv_xload(%use0, %input, %base0, %sb, %o0, %o1, %o2, %o3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+      %use1 = index.cmp ult, %c1, %w : index
+      %base1 = index.mul %c1, %c2048 : index
+      %x10, %x11, %x12, %x13 = func.call @ggml_hrx_mv_xload(%use1, %input, %base1, %sb, %o0, %o1, %o2, %o3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+      %use2 = index.cmp ult, %c2, %w : index
+      %base2 = index.mul %c2, %c2048 : index
+      %x20, %x21, %x22, %x23 = func.call @ggml_hrx_mv_xload(%use2, %input, %base2, %sb, %o0, %o1, %o2, %o3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+      %use3 = index.cmp ult, %c3, %w : index
+      %base3 = index.mul %c3, %c2048 : index
+      %x30, %x31, %x32, %x33 = func.call @ggml_hrx_mv_xload(%use3, %input, %base3, %sb, %o0, %o1, %o2, %o3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+      %dg0, %dg1, %dg2, %dg3, %qg0, %qg1, %qg2, %qg3 = template.apply<@ggml.weight.part16>(%type, %gate, %load, %part) : (index, buffer, offset, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, index, index, index, index)
+      %sg0 = func.call @ggml_hrx_mv_dot16(%use0, %dg0, %dg1, %dg2, %dg3, %x00, %x01, %x02, %x03) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %sg1 = func.call @ggml_hrx_mv_dot16(%use1, %dg0, %dg1, %dg2, %dg3, %x10, %x11, %x12, %x13) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %sg2 = func.call @ggml_hrx_mv_dot16(%use2, %dg0, %dg1, %dg2, %dg3, %x20, %x21, %x22, %x23) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %sg3 = func.call @ggml_hrx_mv_dot16(%use3, %dg0, %dg1, %dg2, %dg3, %x30, %x31, %x32, %x33) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %nextg0 = scalar.addf %accg0, %sg0 : f32
+      %nextg1 = scalar.addf %accg1, %sg1 : f32
+      %nextg2 = scalar.addf %accg2, %sg2 : f32
+      %nextg3 = scalar.addf %accg3, %sg3 : f32
+      %du0, %du1, %du2, %du3, %qu0, %qu1, %qu2, %qu3 = template.apply<@ggml.weight.part16>(%type, %up, %load, %part) : (index, buffer, offset, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, index, index, index, index)
+      %su0 = func.call @ggml_hrx_mv_dot16(%use0, %du0, %du1, %du2, %du3, %x00, %x01, %x02, %x03) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %su1 = func.call @ggml_hrx_mv_dot16(%use1, %du0, %du1, %du2, %du3, %x10, %x11, %x12, %x13) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %su2 = func.call @ggml_hrx_mv_dot16(%use2, %du0, %du1, %du2, %du3, %x20, %x21, %x22, %x23) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %su3 = func.call @ggml_hrx_mv_dot16(%use3, %du0, %du1, %du2, %du3, %x30, %x31, %x32, %x33) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+      %nextu0 = scalar.addf %accu0, %su0 : f32
+      %nextu1 = scalar.addf %accu1, %su1 : f32
+      %nextu2 = scalar.addf %accu2, %su2 : f32
+      %nextu3 = scalar.addf %accu3, %su3 : f32
+      scf.yield %nextg0, %nextg1, %nextg2, %nextg3, %nextu0, %nextu1, %nextu2, %nextu3 : f32, f32, f32, f32, f32, f32, f32, f32
+    }
+    %write = index.cmp ult, %part, %w : index
+    scf.if %write {
+      %col1 = index.cmp eq, %part, %c1 : index
+      %selg1 = scf.select %col1, %g1, %g0 : f32
+      %selu1 = scf.select %col1, %u1, %u0 : f32
+      %col2 = index.cmp eq, %part, %c2 : index
+      %selg2 = scf.select %col2, %g2, %selg1 : f32
+      %selu2 = scf.select %col2, %u2, %selu1 : f32
+      %col3 = index.cmp eq, %part, %c3 : index
+      %selg3 = scf.select %col3, %g3, %selg2 : f32
+      %selu3 = scf.select %col3, %u3, %selu2 : f32
+      %act = func.call @ggml_hrx_swiglu(%selg3, %selu3) : (f32, f32) -> (f32)
+      %di = index.madd %part, %rows, %row : index
+      view.store %act, %out[%di] : f32, view<[%out_items]xf32>
+    }
+  }
+  func.return
+}
+
+kernel.def target(@ggml_wave32) export("ggml_shexp_decode") @ggml_shexp_decode(%n_rows: index) {
+  %one = index.constant 1 : index
+  %wg_size = index.constant 64 : index
+  %main = index.constant 128 : index
+  %extra = config.get @ggml.shexp.scalar : index
+  %n_wg = index.add %main, %extra : index
+  kernel.launch.config workgroups(%n_wg, %one, %one) workgroup_size(%wg_size, %one, %one) : index
+} launch(%gate: buffer, %up: buffer, %input: buffer, %dst: buffer, %scale: buffer, %logits: buffer) {
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 63)] : index
+  %wg = kernel.workgroup.id<x> : index
+  %c4 = index.constant 4 : index
+  func.call @ggml_shexp_tile(%gate, %up, %input, %dst, %scale, %logits, %t, %wg, %c4) : (buffer, buffer, buffer, buffer, buffer, buffer, index, index, index)
+  kernel.return
+}
+
+// gfx1151, 40 four-token Qwen4 projections in the isolated test took 665 us together vs 830 us separately.
+// Groups 0 to 64 compute the scalar gate and shared expert. Each remaining group computes one router row.
+kernel.def target(@ggml_wave32) export("ggml_shexp_router") @ggml_shexp_router(%n_rows: index) {
+  %one = index.constant 1 : index
+  %wg_size = index.constant 128 : index
+  %n_wg = index.constant 321 : index
+  kernel.launch.config workgroups(%n_wg, %one, %one) workgroup_size(%wg_size, %one, %one) : index
+} launch(%gate: buffer, %up: buffer, %input: buffer, %dst: buffer, %scale: buffer, %logits: buffer, %weight: buffer, %y: buffer) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %b0 = index.constant 0 : offset
+  %w = config.get @ggml.mul_mat.vec_cols : index
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 127)] : index
+  %wg = kernel.workgroup.id<x> : index
+  %start = index.constant 65 : index
+  %shared = index.cmp ult, %wg, %start : index
+  scf.if %shared {
+    func.call @ggml_shexp_tile(%gate, %up, %input, %dst, %scale, %logits, %t, %wg, %c8) : (buffer, buffer, buffer, buffer, buffer, buffer, index, index, index)
+  } else {
+    %c32 = index.constant 32 : index
+    %c1024 = index.constant 1024 : index
+    %row = index.sub %wg, %start : index
+    %lane = index.rem %t, %c32 : index
+    %wave = index.div %t, %c32 : index
+    %leader = index.cmp eq, %lane, %c0 : index
+    %z = scalar.constant 0.0 : f32
+    %z8 = vector.splatf 0.0 : vector<8xf32>
+    %rw = buffer.view %weight[%b0] : buffer -> view<256x2048xbf16>
+    %rin = buffer.view %input[%b0] : buffer -> view<[%w]x2048xf32>
+    %output = buffer.view %y[%b0] : buffer -> view<[%w]x256xf32>
+    %bytes = index.constant 64 : offset
+    %lds = buffer.alloca<workgroup> align(16) %bytes : buffer
+    %stage = buffer.view %lds[%b0] : buffer -> view<4x4xf32>
+    %k0 = index.mul %t, %c8 : index
+    %k1 = index.add %k0, %c1024 : index
+    %b_lo = vector.load %rw[%row, %k0] : view<256x2048xbf16> -> vector<8xbf16>
+    %b_hi = vector.load %rw[%row, %k1] : view<256x2048xbf16> -> vector<8xbf16>
+    %w0 = vector.extf %b_lo : vector<8xbf16> to vector<8xf32>
+    %w1 = vector.extf %b_hi : vector<8xbf16> to vector<8xf32>
+    scf.for %col = [%c0 to %w step %c1] unroll schedule(linear) {
+      %x0 = vector.load %rin[%col, %k0] : view<[%w]x2048xf32> -> vector<8xf32>
+      %x1 = vector.load %rin[%col, %k1] : view<[%w]x2048xf32> -> vector<8xf32>
+      %lo = vector.fmaf %w0, %x0, %z8 : vector<8xf32>
+      %dot = vector.fmaf %w1, %x1, %lo : vector<8xf32>
+      %part = vector.reduce<addf> %dot, %z : vector<8xf32>, f32
+      %sum = kernel.subgroup.reduce<addf> %part {cluster_size = 32} : f32
+      scf.if %leader {
+        view.store %sum, %stage[%wave, %col] : f32, view<4x4xf32>
+      }
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %write = index.cmp ult, %t, %w : index
+    scf.if %write {
+      %column = index.assume %t [lt(%t, %w)] : index
+      %total = scf.for %i = [%c0 to %c4 step %c1](%acc = %z : f32) -> (f32) unroll schedule(linear) {
+        %tmp = view.load %stage[%i, %column] : view<4x4xf32> -> f32
+        %next = scalar.addf %acc, %tmp : f32
+        scf.yield %next : f32
+      }
+      view.store %total, %output[%column, %row] : f32, view<[%w]x256xf32>
+    }
+  }
+  kernel.return
+}

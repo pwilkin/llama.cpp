@@ -606,6 +606,24 @@ void llama_ple_disk::prefetch(const int32_t * idx, size_t n) const {
 }
 
 bool llama_ple_disk::page_cached() const { return !pimpl->direct; }
+ggml_type llama_ple_disk::type() const { return pimpl->type; }
+
+bool llama_ple_disk::preloaded(uint8_t ** map, size_t * len, size_t * row0, int64_t wait_ms) const {
+    const auto & d = *pimpl;
+    if (d.full_map == nullptr) {
+        return false;
+    }
+    for (int64_t t = 0; !d.full_ready.load(std::memory_order_acquire) && t < wait_ms; t += 10) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!d.full_ready.load(std::memory_order_acquire)) {
+        return false;
+    }
+    *map  = d.full_map;
+    *len  = d.full_len;
+    *row0 = (size_t) (d.full_rows - d.full_map);
+    return true;
+}
 
 int64_t llama_ple_disk::n_rows()   const { return pimpl->nrows; }
 int64_t llama_ple_disk::ne0()      const { return pimpl->ne0;   }

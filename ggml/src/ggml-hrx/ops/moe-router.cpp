@@ -1,6 +1,7 @@
 #include "ggml-hrx-ops.h"
 
 #include <climits>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -123,6 +124,25 @@ static bool ggml_hrx_router_match_at(const ggml_cgraph * g, int i, ggml_hrx_rout
     return true;
 }
 
+void ggml_hrx_moe_router_alloc_deps(ggml_cgraph * g, ggml_backend_graph_optimize_params * params) {
+    if (params == nullptr || params->add_alloc_dep == nullptr) {
+        return;
+    }
+    for (int i = 0; i < g->n_nodes; ++i) {
+        ggml_tensor * soft = g->nodes[i];
+        if (soft->op != GGML_OP_SOFT_MAX || soft->ne[1] <= 1) {
+            continue;
+        }
+        ggml_hrx_router_match mt;
+        if (ggml_hrx_router_match_at(g, i, mt)) {
+            // Each workgroup can write its weights before another group reads its logits.
+            ggml_tensor * logits = soft->src[0];
+            params->add_alloc_dep(params->user_data, logits->view_src ? logits->view_src : logits, g->nodes[mt.last]);
+            i = mt.last;
+        }
+    }
+}
+
 static int64_t ggml_hrx_router_bits(float v) {
     uint32_t bits;
     std::memcpy(&bits, &v, sizeof(bits));
@@ -132,6 +152,9 @@ static int64_t ggml_hrx_router_bits(float v) {
 int ggml_hrx_fuse_moe_router(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed) {
     ggml_hrx_router_match mt;
     if (cgraph->nodes[i]->op != GGML_OP_SOFT_MAX || !ggml_hrx_router_match_at(cgraph, i, mt)) {
+        return -1;
+    }
+    if (mt.soft->ne[1] > 1 && (ggml_hrx_overlap(mt.logits, mt.ids) || ggml_hrx_overlap(mt.logits, mt.weights))) {
         return -1;
     }
     if (absorbed != nullptr) {
@@ -155,6 +178,10 @@ int ggml_hrx_fuse_moe_router(ggml_backend_hrx_context * ctx, const ggml_cgraph *
         { "ggml.router.per_lane", std::to_string((n_expert + 63) / 64) },
         { "ggml.router.scale", mt.scale != nullptr ? "1" : "0" },
     };
+    static const char * reg = std::getenv("GGML_HRX_ROUTER_REG");
+    const bool direct = reg && std::strcmp(reg, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
+                        n_expert == 256 && mt.n_used == 8 && ggml_is_contiguous(mt.logits);
+    desc.config.push_back({ "ggml.router.direct", direct ? "1" : "0" });
     ggml_hrx_kernel * kernel = ggml_hrx_get_kernel(ctx->device, desc);
     const std::vector<const ggml_tensor *> writes = { mt.ids, mt.weights };
     ctx->dispatch_writes = &writes;

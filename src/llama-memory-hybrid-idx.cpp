@@ -183,6 +183,20 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
 }
 
 llama_memory_context_ptr llama_memory_hybrid_idx::init_batch(llama_batch_allocr & balloc, uint32_t n_ubatch, bool embd_all) {
+    static const char * mode = std::getenv("GGML_HRX_ATTN_PP_BF16");
+    const auto & batch = balloc.get_batch();
+    const bool wide = qsa_hrx_wide && !embd_all && batch.token && n_ubatch >= 8192 && n_ubatch <= 16384 &&
+            get_mem_recr()->n_rs_seq < 4095 && mode && std::strcmp(mode, "wide") == 0;
+    bool aligned = false;
+    if (wide && batch.n_tokens >= 8192 && batch.pos && qsa_hrx_prefill_start(batch.pos[0])) {
+        const auto seq = batch.seq_id[0][0];
+        const auto & cells = get_mem_attn()->get_cells(seq);
+        aligned = cells.get_used() == uint32_t(batch.pos[0]) && cells.seq_is_linear(seq);
+        for (int32_t i = 0; aligned && i < batch.n_tokens; ++i) {
+            aligned = batch.n_seq_id[i] == 1 && batch.seq_id[i][0] == seq && batch.pos[i] == int64_t(batch.pos[0]) + i;
+        }
+    }
+
     // note: repeats llama_memory_hybrid::init_batch, as the indexer needs the attention slot infos that the base context hides
     do {
         balloc.split_reset();
@@ -205,7 +219,9 @@ llama_memory_context_ptr llama_memory_hybrid_idx::init_batch(llama_batch_allocr 
                 //   so that the rollback snapshots remain valid
                 const uint32_t n_rs_seq = get_mem_recr()->n_rs_seq;
 
-                ubatch = balloc.split_equal(n_ubatch, !unified, n_rs_seq > 0 ? n_rs_seq + 1 : 0);
+                const uint32_t keep = n_rs_seq > 0 ? n_rs_seq + 1 : 0;
+                const uint32_t limit = wide ? qsa_hrx_prefill_limit(n_ubatch, balloc.get_n_tokens() - balloc.get_n_used(), keep, aligned) : n_ubatch;
+                ubatch = balloc.split_equal(limit, !unified, keep);
             }
 
             if (ubatch.n_tokens == 0) {
@@ -547,6 +563,12 @@ bool llama_memory_hybrid_idx::set_input_qsa_prefix(
     const auto & cells = get_mem_idx()->get_cells(ubatch->seq_id[0][0]);
     if ((int64_t) cells.get_used() != L) {
         return false;
+    }
+    static const char * linear = std::getenv("LLAMA_HRX_QSA_LINEAR");
+    if (qsa_hrx_cache && r == 4 && n_tokens <= 4 && linear && std::strcmp(linear, "1") == 0 &&
+            qsa_prefix.fill_linear_qsa(n_kv, n_blocks, (int32_t *) cell_blk->data, (int32_t *) blk_cells->data,
+                (int32_t *) blk_pos->data, (float *) bias->data)) {
+        return true;
     }
     for (int64_t k = 0; k < L; ++k) {
         if (qsa_prefix.cells[k] < 0 || qsa_prefix.cells[k] >= n_kv) {
@@ -1765,6 +1787,17 @@ bool llama_memory_hybrid_idx_context::qsa_score_clip_prefix(const llama_ubatch &
     }
     if (linear && (attn.get_used() != end || get_attn()->get_n_kv() != n_kv)) {
         return false;
+    }
+    if (linear && u.n_tokens <= 4 && seq >= 0 && seq < LLAMA_MAX_SEQ) {
+        if (!attn.seq_is_linear(seq) || !index.seq_is_linear(seq)) {
+            return false;
+        }
+        for (uint32_t i = 0; i < u.n_tokens; ++i) {
+            if (attn.ext_get(u.pos[i]).is_2d_gt(u.pos[i], u.pos[i])) {
+                return false;
+            }
+        }
+        return true;
     }
     for (uint32_t slot = 0; slot < n_kv; ++slot) {
         if (linear && slot < end &&

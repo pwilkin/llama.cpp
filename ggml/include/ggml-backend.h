@@ -354,6 +354,8 @@ extern "C" {
 
     // Skip the backend synchronization before a graph re-allocation that keeps every buffer (a buffer that is replaced
     // still waits for the backends). The caller then has to synchronize before it writes the graph inputs.
+    // The caller must keep the graph inputs alive and unchanged until synchronization.
+    GGML_API void                 ggml_backend_sched_set_async_inputs(ggml_backend_sched_t sched, ggml_backend_t backend);
     GGML_API void                 ggml_backend_sched_set_lazy_realloc_sync(ggml_backend_sched_t sched, bool lazy);
 
     // Set a callback to be called when the inputs weights of a split are being copied

@@ -1234,6 +1234,7 @@ struct ggml_backend_sched_split {
 struct ggml_backend_sched {
     bool is_reset; // true if the scheduler has been reset since the last graph split
     bool is_alloc;
+    ggml_backend_t async_inputs;
     bool lazy_realloc_sync; // see ggml_backend_sched_set_lazy_realloc_sync
 
     int n_backends;
@@ -2298,9 +2299,18 @@ static void ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
         }
     }
 
+    // with async inputs the caller makes sure that the split backend does not use the earlier copies any more
+    const bool idle = sched->async_inputs == split_backend && sched->n_copies == 1;
     if (input->flags & GGML_TENSOR_FLAG_INPUT) {
+        if (idle && sched->n_splits == 1 &&
+            ggml_backend_buffer_is_host(input->buffer) && ggml_is_contiguous(input) && ggml_are_same_layout(input, input_cpy) &&
+            split_backend->iface.set_tensor_async) {
+            ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
+            return;
+        }
         // inputs from the user must be copied immediately to prevent the user overwriting the data before the copy is done
-        if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
+        if (idle) {
+        } else if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
             ggml_backend_event_synchronize(sched->events[split_backend_id][sched->cur_copy]);
         } else {
             ggml_backend_synchronize(split_backend);
@@ -2310,7 +2320,8 @@ static void ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
     }
 
     // wait for the split backend to finish using the input before overwriting it
-    if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
+    if (idle) {
+    } else if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
         ggml_backend_event_wait(split_backend, sched->events[split_backend_id][sched->cur_copy]);
     } else {
         ggml_backend_synchronize(split_backend);
@@ -2332,7 +2343,8 @@ static void ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
     }
     if (!cpy_async_ok) {
         ggml_backend_synchronize(input_backend);
-        if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
+        if (idle) {
+        } else if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
             ggml_backend_event_synchronize(sched->events[split_backend_id][sched->cur_copy]);
         } else {
             ggml_backend_synchronize(split_backend);
@@ -2838,6 +2850,10 @@ void ggml_backend_sched_synchronize(ggml_backend_sched_t sched) {
         // which avoids changes in the graph that could cause CUDA or other graphs to be disabled
         sched->next_copy = 0;
     }
+}
+
+void ggml_backend_sched_set_async_inputs(ggml_backend_sched_t sched, ggml_backend_t backend) {
+    sched->async_inputs = backend;
 }
 
 void ggml_backend_sched_set_lazy_realloc_sync(ggml_backend_sched_t sched, bool lazy) {

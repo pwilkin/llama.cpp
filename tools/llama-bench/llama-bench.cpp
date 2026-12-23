@@ -2261,7 +2261,7 @@ static bool test_gen(llama_context * ctx, int n_gen, int n_threads) {
     for (int i = 0; i < n_gen; i++) {
         batch.clear();
         batch.add(token, pos++, 0, true);
-        int res = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+        int res = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE_GREEDY, batch.get());
         if (res != 0) {
             fprintf(stderr, "%s: failed to decode generation batch, res = %d\n", __func__, res);
             return false;

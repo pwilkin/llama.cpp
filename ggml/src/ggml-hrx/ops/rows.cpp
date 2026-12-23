@@ -60,7 +60,7 @@ static int ggml_hrx_qsa_expand_match(const ggml_hrx_device_context * dev, const 
     }
     ggml_tensor * score = trans->src[0]->src[0];
     if (score->type != GGML_TYPE_F32 || !ggml_is_matrix(score) || !ggml_is_contiguous(score) ||
-        score->ne[0] < 1 || score->ne[0] > 16384 || score->ne[1] < 128 || score->ne[1] > 512 ||
+        score->ne[0] < 1 || score->ne[0] > 32768 || score->ne[1] < 128 || score->ne[1] > 512 ||
         !ggml_hrx_only_used_by(g, trans->src[0], 1) || !ggml_hrx_only_used_by(g, trans, 1)) {
         return -1;
     }
@@ -97,7 +97,7 @@ static int ggml_hrx_qsa_expand_match(const ggml_hrx_device_context * dev, const 
         mask->type != GGML_TYPE_F16 || !ggml_is_matrix(mask) || !ggml_is_contiguous(mask) ||
         result->type != GGML_TYPE_F32 || !ggml_is_matrix(result) || !ggml_is_contiguous(result) ||
         mask->ne[0] != map->ne[0] || mask->ne[1] != score->ne[1] || !ggml_are_same_shape(mask, result) ||
-        map->ne[0] < 4096 || map->ne[0] > 65536 || map->ne[0] % 256 != 0) {
+        map->ne[0] < 4096 || map->ne[0] > 131072 || map->ne[0] % 256 != 0) {
         return -1;
     }
     inputs = { score, map, mask };

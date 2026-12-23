@@ -5,6 +5,7 @@
 #include "llama-model-loader.h"
 
 // note: almost all graphs require at least sqrtf, so include cmath globally
+#include <array>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -2906,6 +2907,19 @@ struct llama_model_qwen4exp : public llama_model_base {
     ggml_tensor * ple_exl3_bias = nullptr;
     int32_t       ple_exl3_k    = 0;
 
+    // LLAMA_HRX_PLE_DEVICE=1: the preloaded n-gram table (LLAMA_PLE_PRELOAD=1) imported as one HRX buffer, so the graph
+    // gathers its rows on the GPU; nullptr when off or unavailable. The first call waits for the preload.
+    ggml_tensor * ple_device_table() const;
+    mutable std::once_flag          ple_dev_once;
+    mutable ggml_context_ptr        ple_dev_ctx;
+    mutable ggml_backend_buffer_ptr ple_dev_buf;
+    mutable ggml_tensor *           ple_dev_tab = nullptr;
+    // the n-gram hash constants for the device row hash of a verify batch with device drafts (qwen4exp_ple_hash_desc)
+    mutable ggml_context_ptr        ple_hash_ctx;
+    mutable ggml_backend_buffer_ptr ple_hash_buf;
+    mutable std::array<uint64_t, 2 + 36> ple_hash_desc = {};
+    mutable std::array<uint64_t, 3> ple_gather_desc = {};
+
     void load_arch_hparams(llama_model_loader & ml) override;
     void load_arch_tensors(llama_model_loader & ml) override;
 
@@ -3022,6 +3036,7 @@ struct llama_model_qwen4exp : public llama_model_base {
         // first node, so per-layer buffers would all stay resident (2.8 GB of Flash-Next's 5.3 GB compute buffer at ub 2048)
         ggml_tensor * hc_xn_pad_buf    = nullptr;
         ggml_tensor * gdn_norm_pad_buf = nullptr;
+        ggml_tensor * gdn_x_pad_buf    = nullptr;
         ggml_tensor * shexp_buf        = nullptr;
         ggml_tensor * pad_buf(ggml_tensor ** slot, int64_t ne0, int64_t ne1, const char * name);
 
@@ -3034,6 +3049,8 @@ struct llama_model_qwen4exp : public llama_model_base {
                         int64_t   channels,
                             int   il);
 
+        // the PLE embedding of a verify batch whose drafts are on the device (params.spec_ids)
+        ggml_tensor * build_spec_ple(ggml_tensor * rows);
         ggml_tensor * build_inp_ple(
   const llama_memory_hybrid_idx_context * mctx_hyb);
 

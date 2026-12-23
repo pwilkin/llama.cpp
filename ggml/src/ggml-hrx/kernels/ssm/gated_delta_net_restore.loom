@@ -1,0 +1,190 @@
+config.decl @ggml.gdn.queue : %value: index where [range(%value, 0, 1)]
+target.decl @ggml_wave32
+kernel.def target(@ggml_wave32) export("ggml_gdn_restore") @ggml_gdn_restore(%heads: index) {
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c128 = index.constant 128 : index
+  kernel.launch.config workgroups(%c8, %heads, %c1) workgroup_size(%c128, %c1, %c1) : index
+} launch(%slot: index, %state: buffer) {
+  %row = index.assume %slot [range(%slot, 0, 3)] : index
+  %state_span = index.constant 2097152 : index
+  %snap_elems = index.constant 524288 : index
+  %zero = index.constant 0 : offset
+  %state_view = buffer.view %state[%zero] : buffer -> view<[%state_span]xf32>
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c3 = index.constant 3 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c128 = index.constant 128 : index
+  %sl = index.constant 2097137 : index
+  %head = kernel.workgroup.id<y> : index
+  %tile = kernel.workgroup.id<x> : index
+  %thread = kernel.workitem.id<x> : index
+  %r = index.rem %thread, %c8 : index
+  %i = index.mul %r, %c16 : index
+  %j0 = index.div %thread, %c8 : index
+  %j = index.madd %tile, %c16, %j0 : index
+  %col = index.madd %head, %c128, %j : index
+  %base = index.madd %col, %c128, %i : index
+  %si = index.madd %c3, %snap_elems, %base : index
+  %sa = index.assume %si [range(%si, 0, 2147483631), lt(%si, %sl)] : index
+  %raw = vector.load %state_view[%sa] : view<[%state_span]xf32> -> vector<16xf32>
+  %policy = config.get @ggml.gdn.queue : index
+  %queued = index.cmp eq, %policy, %c1 : index
+  scf.if %queued {
+    %four = index.constant 4 : index
+    // Slot 3 holds the dense base. Each tile owns 2048 words in slot 0 for seven records and a count.
+    %qid = index.madd %head, %c8, %tile : index
+    %qwidth = index.constant 2048 : index
+    %queue_start = index.mul %qid, %qwidth : index
+    %record_size = index.constant 160 : index
+    %meta_offset = index.constant 1536 : index
+    %meta_idx = index.add %queue_start, %meta_offset : index
+    %meta = buffer.view %state[%zero] : buffer -> view<[%state_span]xi32>
+    %mi = index.assume %meta_idx [range(%meta_idx, 0, 2147483646), lt(%meta_idx, %state_span)] : index
+    %val32 = view.load %meta[%mi] : view<[%state_span]xi32> -> i32
+    %val = index.cast %val32 : i32 to index
+    %skip = index.min %val, %four : index
+    %folded = scf.for %u = [%c0 to %skip step %c1](%acc = %raw : vector<16xf32>) -> (vector<16xf32>) {
+      %updlo = index.madd %u, %record_size, %queue_start : index
+      %upddl = index.add %updlo, %c128 : index
+      %updk = index.add %updlo, %i : index
+      %updd = index.add %upddl, %j0 : index
+      %updf = index.add %upddl, %c16 : index
+      %updka = index.assume %updk [range(%updk, 0, 2147483631), lt(%updk, %sl)] : index
+      %updda = index.assume %updd [range(%updd, 0, 2147483646), lt(%updd, %state_span)] : index
+      %updfa = index.assume %updf [range(%updf, 0, 2147483646), lt(%updf, %state_span)] : index
+      %updkv = vector.load %state_view[%updka] : view<[%state_span]xf32> -> vector<16xf32>
+      %updds = view.load %state_view[%updda] : view<[%state_span]xf32> -> f32
+      %updfs = view.load %state_view[%updfa] : view<[%state_span]xf32> -> f32
+      %upddv = vector.splat %updds : vector<16xf32>
+      %updfv = vector.splat %updfs : vector<16xf32>
+      %updsd = vector.mulf %acc, %updfv : vector<16xf32>
+      %updnn = vector.fmaf %updkv, %upddv, %updsd : vector<16xf32>
+      scf.yield %updnn : vector<16xf32>
+    }
+    %slot0 = index.constant 3 : index
+    %dst0 = index.madd %slot0, %snap_elems, %base : index
+    %a0 = index.assume %dst0 [range(%dst0, 0, 2147483631), lt(%dst0, %sl)] : index
+    vector.store %folded, %state_view[%a0] : vector<16xf32>, view<[%state_span]xf32>
+    %off1 = index.constant 0 : index
+    %idx1 = index.add %skip, %off1 : index
+    %tail1lo = index.madd %idx1, %record_size, %queue_start : index
+    %tail1dl = index.add %tail1lo, %c128 : index
+    %tail1k = index.add %tail1lo, %i : index
+    %tail1d = index.add %tail1dl, %j0 : index
+    %tail1f = index.add %tail1dl, %c16 : index
+    %tail1ka = index.assume %tail1k [range(%tail1k, 0, 2147483631), lt(%tail1k, %sl)] : index
+    %tail1da = index.assume %tail1d [range(%tail1d, 0, 2147483646), lt(%tail1d, %state_span)] : index
+    %tail1fa = index.assume %tail1f [range(%tail1f, 0, 2147483646), lt(%tail1f, %state_span)] : index
+    %tail1kv = vector.load %state_view[%tail1ka] : view<[%state_span]xf32> -> vector<16xf32>
+    %tail1ds = view.load %state_view[%tail1da] : view<[%state_span]xf32> -> f32
+    %tail1fs = view.load %state_view[%tail1fa] : view<[%state_span]xf32> -> f32
+    %tail1dv = vector.splat %tail1ds : vector<16xf32>
+    %tail1fv = vector.splat %tail1fs : vector<16xf32>
+    %tail1sd = vector.mulf %folded, %tail1fv : vector<16xf32>
+    %tail1nn = vector.fmaf %tail1kv, %tail1dv, %tail1sd : vector<16xf32>
+    %slot1 = index.constant 2 : index
+    %dst1 = index.madd %slot1, %snap_elems, %base : index
+    %a1 = index.assume %dst1 [range(%dst1, 0, 2147483631), lt(%dst1, %sl)] : index
+    vector.store %tail1nn, %state_view[%a1] : vector<16xf32>, view<[%state_span]xf32>
+    %off2 = index.constant 1 : index
+    %idx2 = index.add %skip, %off2 : index
+    %tail2lo = index.madd %idx2, %record_size, %queue_start : index
+    %tail2dl = index.add %tail2lo, %c128 : index
+    %tail2k = index.add %tail2lo, %i : index
+    %tail2d = index.add %tail2dl, %j0 : index
+    %tail2f = index.add %tail2dl, %c16 : index
+    %tail2ka = index.assume %tail2k [range(%tail2k, 0, 2147483631), lt(%tail2k, %sl)] : index
+    %tail2da = index.assume %tail2d [range(%tail2d, 0, 2147483646), lt(%tail2d, %state_span)] : index
+    %tail2fa = index.assume %tail2f [range(%tail2f, 0, 2147483646), lt(%tail2f, %state_span)] : index
+    %tail2kv = vector.load %state_view[%tail2ka] : view<[%state_span]xf32> -> vector<16xf32>
+    %tail2ds = view.load %state_view[%tail2da] : view<[%state_span]xf32> -> f32
+    %tail2fs = view.load %state_view[%tail2fa] : view<[%state_span]xf32> -> f32
+    %tail2dv = vector.splat %tail2ds : vector<16xf32>
+    %tail2fv = vector.splat %tail2fs : vector<16xf32>
+    %tail2sd = vector.mulf %tail1nn, %tail2fv : vector<16xf32>
+    %tail2nn = vector.fmaf %tail2kv, %tail2dv, %tail2sd : vector<16xf32>
+    %slot2 = index.constant 1 : index
+    %dst2 = index.madd %slot2, %snap_elems, %base : index
+    %a2 = index.assume %dst2 [range(%dst2, 0, 2147483631), lt(%dst2, %sl)] : index
+    vector.store %tail2nn, %state_view[%a2] : vector<16xf32>, view<[%state_span]xf32>
+    %off3 = index.constant 2 : index
+    %idx3 = index.add %skip, %off3 : index
+    %tail3lo = index.madd %idx3, %record_size, %queue_start : index
+    %tail3dl = index.add %tail3lo, %c128 : index
+    %tail3k = index.add %tail3lo, %i : index
+    %tail3d = index.add %tail3dl, %j0 : index
+    %tail3f = index.add %tail3dl, %c16 : index
+    %tail3ka = index.assume %tail3k [range(%tail3k, 0, 2147483631), lt(%tail3k, %sl)] : index
+    %tail3da = index.assume %tail3d [range(%tail3d, 0, 2147483646), lt(%tail3d, %state_span)] : index
+    %tail3fa = index.assume %tail3f [range(%tail3f, 0, 2147483646), lt(%tail3f, %state_span)] : index
+    %tail3kv = vector.load %state_view[%tail3ka] : view<[%state_span]xf32> -> vector<16xf32>
+    %tail3ds = view.load %state_view[%tail3da] : view<[%state_span]xf32> -> f32
+    %tail3fs = view.load %state_view[%tail3fa] : view<[%state_span]xf32> -> f32
+    %tail3dv = vector.splat %tail3ds : vector<16xf32>
+    %tail3fv = vector.splat %tail3fs : vector<16xf32>
+    %tail3sd = vector.mulf %tail2nn, %tail3fv : vector<16xf32>
+    %tail3nn = vector.fmaf %tail3kv, %tail3dv, %tail3sd : vector<16xf32>
+    kernel.barrier<global> scope(workgroup) ordering(acq_rel)
+    %slot3 = index.constant 0 : index
+    %dst3 = index.madd %slot3, %snap_elems, %base : index
+    %a3 = index.assume %dst3 [range(%dst3, 0, 2147483631), lt(%dst3, %sl)] : index
+    vector.store %tail3nn, %state_view[%a3] : vector<16xf32>, view<[%state_span]xf32>
+  } else {
+    %t2 = index.constant 2 : index
+    %m3 = index.rem %row, %c3 : index
+    %need2 = index.cmp ne, %m3, %c0 : index
+    %need1 = index.cmp eq, %row, %c1 : index
+    %block = index.madd %head, %c8, %tile : index
+    %nw = index.constant 2048 : index
+    %block_lo = index.mul %block, %nw : index
+    %second = scf.if %need2 -> (vector<16xf32>) {
+      %f2lo = index.madd %t2, %snap_elems, %block_lo : index
+      %f2dl = index.add %f2lo, %c128 : index
+      %f2k = index.add %f2lo, %i : index
+      %f2d = index.add %f2dl, %j0 : index
+      %f2f = index.add %f2dl, %c16 : index
+      %f2ka = index.assume %f2k [range(%f2k, 0, 2147483631), lt(%f2k, %sl)] : index
+      %f2da = index.assume %f2d [range(%f2d, 0, 2147483646), lt(%f2d, %state_span)] : index
+      %f2fa = index.assume %f2f [range(%f2f, 0, 2147483646), lt(%f2f, %state_span)] : index
+      %f2kv = vector.load %state_view[%f2ka] : view<[%state_span]xf32> -> vector<16xf32>
+      %f2ds = view.load %state_view[%f2da] : view<[%state_span]xf32> -> f32
+      %f2fs = view.load %state_view[%f2fa] : view<[%state_span]xf32> -> f32
+      %f2dv = vector.splat %f2ds : vector<16xf32>
+      %f2fv = vector.splat %f2fs : vector<16xf32>
+      %f2sd = vector.mulf %raw, %f2fv : vector<16xf32>
+      %f2nn = vector.fmaf %f2kv, %f2dv, %f2sd : vector<16xf32>
+      scf.yield %f2nn : vector<16xf32>
+    } else {
+      scf.yield %raw : vector<16xf32>
+    }
+    %initial = scf.if %need1 -> (vector<16xf32>) {
+      %f1lo = index.madd %c1, %snap_elems, %block_lo : index
+      %f1dl = index.add %f1lo, %c128 : index
+      %f1k = index.add %f1lo, %i : index
+      %f1d = index.add %f1dl, %j0 : index
+      %f1f = index.add %f1dl, %c16 : index
+      %f1ka = index.assume %f1k [range(%f1k, 0, 2147483631), lt(%f1k, %sl)] : index
+      %f1da = index.assume %f1d [range(%f1d, 0, 2147483646), lt(%f1d, %state_span)] : index
+      %f1fa = index.assume %f1f [range(%f1f, 0, 2147483646), lt(%f1f, %state_span)] : index
+      %f1kv = vector.load %state_view[%f1ka] : view<[%state_span]xf32> -> vector<16xf32>
+      %f1ds = view.load %state_view[%f1da] : view<[%state_span]xf32> -> f32
+      %f1fs = view.load %state_view[%f1fa] : view<[%state_span]xf32> -> f32
+      %f1dv = vector.splat %f1ds : vector<16xf32>
+      %f1fv = vector.splat %f1fs : vector<16xf32>
+      %f1sd = vector.mulf %second, %f1fv : vector<16xf32>
+      %f1nn = vector.fmaf %f1kv, %f1dv, %f1sd : vector<16xf32>
+      scf.yield %f1nn : vector<16xf32>
+    } else {
+      scf.yield %second : vector<16xf32>
+    }
+    // All waves must finish reading the factors before replacing the row.
+    kernel.barrier<global> scope(workgroup) ordering(acq_rel)
+    %output = index.madd %row, %snap_elems, %base : index
+    %da = index.assume %output [range(%output, 0, 2147483631), lt(%output, %sl)] : index
+    vector.store %initial, %state_view[%da] : vector<16xf32>, view<[%state_span]xf32>
+  }
+  kernel.return
+}

@@ -2133,6 +2133,32 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
     }
 }
 
+// HRX Qwen4 decode masks use a contiguous visible prefix for a single text sequence.
+static bool hrx_qsa_linear_mask(const llama_kv_cells & cells, ggml_tensor * dst, const llama_ubatch & u) {
+    const int64_t n_kv = dst->ne[0];
+    const uint32_t n = cells.get_used();
+    if (n > n_kv || !u.n_tokens || !u.pos || !u.seq_id || !u.n_seq_id || u.n_seq_id[0] != 1) {
+        return false;
+    }
+    const llama_seq_id seq = u.seq_id[0][0];
+    if (seq < 0 || seq >= LLAMA_MAX_SEQ || !cells.seq_is_linear(seq)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < u.n_tokens; ++i) {
+        const llama_pos p = u.pos[i];
+        if (u.n_seq_id[i] != 1 || u.seq_id[i][0] != seq || p < 0 || uint32_t(p) >= n ||
+                (u.is_pos_2d() && cells.ext_get(p).is_2d_gt(u.pos[i + 2*u.n_tokens], u.pos[i + u.n_tokens]))) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0; i < u.n_tokens; ++i) {
+        auto * row = (ggml_fp16_t *) dst->data + i*n_kv;
+        std::fill(row, row + u.pos[i] + 1, llama_cast<ggml_fp16_t>(0.0f));
+        std::fill(row + u.pos[i] + 1, row + n_kv, llama_cast<ggml_fp16_t>(-INFINITY));
+    }
+    return true;
+}
+
 void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const {
     // fill the cell rows of each slice
     if (attn_mask.rows && attn_mask.rows->buffer) {
@@ -2179,6 +2205,14 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const 
         }
 
         //const int64_t t_start = ggml_time_us();
+
+        static const char * linear_mask = std::getenv("LLAMA_HRX_QSA_LINEAR_MASK");
+        if (model.arch == LLM_ARCH_QWEN4EXP && linear_mask && std::strcmp(linear_mask, "1") == 0 &&
+                n_stream == 1 && v_cells.size() == 1 && causal_attn && swa_type == LLAMA_SWA_TYPE_NONE &&
+                !hparams.use_alibi && !attn_mask.block_uniform && !rows && dst->type == GGML_TYPE_F16 &&
+                n_tokens <= 4 && hrx_qsa_linear_mask(v_cells[0], dst, *ubatch)) {
+            return;
+        }
 
         const args_set_input_attn_mask args = {
             /*.hparams          =*/ hparams,
@@ -2339,6 +2373,11 @@ void llama_kv_cache::set_input_relative_pos(ggml_tensor * dst, const ggml_tensor
         ggml_backend_tensor_set(dst, data.data(), i*dst->nb[1], count*dst->nb[1]);
         i += count;
     }
+}
+
+void llama_kv_cache::seq_set_tok(llama_seq_id seq_id, llama_pos p, llama_token tok) {
+    GGML_ASSERT(seq_id >= 0 && (size_t) seq_id < seq_to_stream.size());
+    v_cells[seq_to_stream[seq_id]].seq_pos_set_tok(seq_id, p, tok);
 }
 
 void llama_kv_cache::get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const {

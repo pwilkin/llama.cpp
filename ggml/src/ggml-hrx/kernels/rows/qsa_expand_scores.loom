@@ -6,7 +6,7 @@ func.def inline @ggml_qsa_read_score(%scores: view<[%span]xf32>, %span: index, %
   %valid = index.cmp ult, %b, %blocks : index
   %value = scf.if %valid -> (f32) {
     %i0 = index.add %base, %b : index
-    %i = index.assume %i0 [range(%i0, 0, 8388607), lt(%i0, %span)] : index
+    %i = index.assume %i0 [range(%i0, 0, 16777215), lt(%i0, %span)] : index
     %x = view.load %scores[%i] : view<[%span]xf32> -> f32
     scf.yield %x : f32
   } else {
@@ -24,10 +24,10 @@ kernel.def target(@ggml_wave32) export("ggml_qsa_expand_scores_f32") @ggml_qsa_e
   %groups = index.div %rounded, %c512 : index
   kernel.launch.config workgroups(%groups, %queries, %c1) workgroup_size(%c128, %c1, %c1) : index
 } launch(%cells_in: index, %blocks_in: index, %score_span_in: index, %dst_span_in: index, %scores: buffer, %map: buffer, %mask: buffer, %dst: buffer) {
-  %cells = index.assume %cells_in [range(%cells_in, 4096, 65536), multiple_of(%cells_in, 256)] : index
-  %blocks = index.assume %blocks_in [range(%blocks_in, 1, 16384)] : index
-  %span = index.assume %score_span_in [range(%score_span_in, 1, 8388608)] : index
-  %dst_span = index.assume %dst_span_in [range(%dst_span_in, 4, 33554432)] : index
+  %cells = index.assume %cells_in [range(%cells_in, 4096, 131072), multiple_of(%cells_in, 256)] : index
+  %blocks = index.assume %blocks_in [range(%blocks_in, 1, 32768)] : index
+  %span = index.assume %score_span_in [range(%score_span_in, 1, 16777216)] : index
+  %dst_span = index.assume %dst_span_in [range(%dst_span_in, 4, 67108864)] : index
   %t = kernel.workitem.id<x> : index
   %group = kernel.workgroup.id<x> : index
   %q = kernel.workgroup.id<y> : index
@@ -42,10 +42,10 @@ kernel.def target(@ggml_wave32) export("ggml_qsa_expand_scores_f32") @ggml_qsa_e
   %tail = index.sub %cells, %c3 : index
   %live = index.cmp ult, %j0, %tail : index
   scf.if %live {
-    %j = index.assume %j0 [range(%j0, 0, 65532), lt(%j0, %tail)] : index
+    %j = index.assume %j0 [range(%j0, 0, 131068), lt(%j0, %tail)] : index
     %dst0 = index.madd %q, %cells, %j : index
     %dst_tail = index.sub %dst_span, %c3 : index
-    %di = index.assume %dst0 [range(%dst0, 0, 33554428), lt(%dst0, %dst_tail)] : index
+    %di = index.assume %dst0 [range(%dst0, 0, 67108860), lt(%dst0, %dst_tail)] : index
     %base = index.mul %q, %blocks : index
     %sv = buffer.view %scores[%zero] : buffer -> view<[%span]xf32>
     %mv = buffer.view %map[%zero] : buffer -> view<[%cells]xi32>

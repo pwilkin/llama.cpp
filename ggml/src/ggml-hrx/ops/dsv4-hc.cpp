@@ -468,6 +468,10 @@ static bool ggml_hrx_hc_shared_match(const ggml_cgraph * g, int i, const ggml_te
     return true;
 }
 
+// On gfx1151, breaking the 16 KiB stride cut a 4096-token HC step from 3.25 to 2.37 ms.
+// The packed stream has room for 16384 BF16 values per token in the F32 allocation.
+static constexpr int64_t GGML_HRX_HC_PAD = 128;
+
 // POST (identity comb) + RMS_NORM + MUL with the [n_embd, 4] gamma: the next hyper-connection mix reads the norm of the combine.
 // The POST output is still stored, the RMS_NORM output is not. The sums run in the order of ops/norm.cpp.
 static int ggml_hrx_fuse_dsv4_hc_post_norm_impl(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed, bool experts, bool deferred = false, const ggml_tensor * inverse = nullptr) {
@@ -541,6 +545,11 @@ static int ggml_hrx_fuse_dsv4_hc_post_norm_impl(ggml_backend_hrx_context * ctx, 
     desc.config.push_back({ "ggml.rms_norm.lanes", std::to_string(lanes) });
     desc.config.push_back({ "ggml.rms_norm.vecs", std::to_string(vecs) });
     desc.config.push_back(ggml_hrx_elementwise_wg_config(ctx->device));
+    const int stream = deferred ? ggml_hrx_hc_streams(ctx, i) : 0;
+    if (deferred) {
+        desc.config.push_back({"ggml.hc.read_bf", stream & GGML_HRX_HC_READ_BF16 ? "1" : "0"});
+        desc.config.push_back({"ggml.hc.write_bf", stream & GGML_HRX_HC_WRITE_BF16 ? "1" : "0"});
+    }
     ggml_hrx_hc_expert8 expert;
     ggml_hrx_kernel * kernel = nullptr;
     const bool could_fuse_experts = experts && ne0 == 2048 &&
@@ -593,8 +602,10 @@ static int ggml_hrx_fuse_dsv4_hc_post_norm_impl(ggml_backend_hrx_context * ctx, 
             args.insert(args.end(), {xs[1], ggml_hrx_hc_span(x)});
             bindings.push_back(x);
         }
-        args.insert(args.end(), {rs[1], rs[2], ggml_hrx_hc_span(res), ps[0], ps[1], ggml_hrx_hc_span(gate.raw),
-                    ds[1], ds[2], ggml_hrx_hc_span(n), ggml_hrx_hc_bits(gate.gi), ggml_hrx_hc_bits(gate.go),
+        const int64_t read_pad  = stream & GGML_HRX_HC_READ_BF16  ? GGML_HRX_HC_PAD : 0;
+        const int64_t write_pad = stream & GGML_HRX_HC_WRITE_BF16 ? GGML_HRX_HC_PAD : 0;
+        args.insert(args.end(), {rs[1], rs[2] + read_pad, ggml_hrx_hc_span(res) + read_pad * n->ne[2], ps[0], ps[1], ggml_hrx_hc_span(gate.raw),
+                    ds[1], ds[2] + write_pad, ggml_hrx_hc_span(n) + write_pad * n->ne[2], ggml_hrx_hc_bits(gate.gi), ggml_hrx_hc_bits(gate.go),
                     ggml_hrx_hc_bits(ggml_get_op_params_f32(norm, 0))});
         bindings.insert(bindings.end(), {res, gate.raw, n, inverse});
         const std::vector<const ggml_tensor *> writes = {n, inverse};
@@ -1077,8 +1088,12 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
     }
     const int next = ggml_hrx_next_node(g, m.last);
     const ggml_tensor * cast = next >= 0 ? g->nodes[next] : nullptr;
-    if (!ggml_hrx_hc_deferred_shape(cast, GGML_TYPE_F16, 2048, nt) || cast->op != GGML_OP_CPY ||
-        cast->src[0] != m.pre || cast->src[1] != cast || !ggml_hrx_tensor_on_device(cast) || ggml_hrx_offset(cast) % 16 ||
+    const bool padded = cast && cast->op == GGML_OP_CPY && cast->type == GGML_TYPE_F16 &&
+        cast->ne[0] == 2048 && cast->ne[1] == nt && ggml_is_matrix(cast) &&
+        cast->nb[0] == sizeof(ggml_fp16_t) && cast->nb[1] == 2080 * sizeof(ggml_fp16_t) &&
+        cast->view_offs == 0 && ggml_hrx_hc_deferred_shape(cast->view_src, GGML_TYPE_F16, 2080, nt);
+    if ((!padded && (!ggml_hrx_hc_deferred_shape(cast, GGML_TYPE_F16, 2048, nt) || cast->src[1] != cast)) ||
+        cast->op != GGML_OP_CPY || cast->src[0] != m.pre || !ggml_hrx_tensor_on_device(cast) || ggml_hrx_offset(cast) % 16 ||
         ggml_hrx_overlap(cast, m.pre) || ggml_hrx_overlap(cast, post) || ggml_hrx_overlap(cast, m.inject) ||
         ggml_hrx_overlap(cast, wu) || ggml_hrx_overlap(cast, m.gamma)) {
         cast = nullptr;
@@ -1099,8 +1114,14 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
                "matmul/lib/mm_core.loom", "matmul/lib/mm_wmma.loom", "matmul/mul_mat_wmma_q8_0.loom",
                "matmul/mul_mat_wmma_bf16.loom", "fused/dsv4_hc.loom"};
     up.config = {{"ggml.dsv4_hc.q8_input_f16", "1"},
-                 {"ggml.dsv4_hc.stage_mix", cast ? "1" : "0"},
+                 {"ggml.dsv4_hc.stage_mix", !cast ? "0" : padded ? "2" : "1"},
                  {"ggml.dsv4_hc.q8_tail", ragged ? "1" : "0"}};
+    const int stream = ggml_hrx_hc_streams(ctx, i);
+    const bool packed = stream & GGML_HRX_HC_WRITE_BF16;
+    const int64_t stride = 8192 + (packed ? GGML_HRX_HC_PAD : 0);
+    pair.config.push_back({"ggml.hc.stride", std::to_string(stride)});
+    pair.config.push_back({"ggml.hc.read_bf", packed ? "1" : "0"});
+    up.config.push_back({"ggml.hc.read_bf", packed ? "1" : "0"});
     auto * kp = ggml_hrx_get_kernel(ctx->device, pair);
     auto * ku = ggml_hrx_get_kernel(ctx->device, up);
     if (!kp || !ku) {
@@ -1115,7 +1136,7 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
     static const bool routed = [] { const char * e = std::getenv("GGML_HRX_HC_DEFERRED_ROUTED"); return e && std::strcmp(e, "1") == 0; }();
     if (expert && routed) {
         for (int k : back) {
-            expert = expert && (ggml_hrx_fuse_node_free(ctx, k) || (absorbed == nullptr && ggml_hrx_fuse_absorbed(ctx, k)));
+            expert = expert && (ggml_hrx_fuse_node_free(ctx, k) || ((absorbed == nullptr || stream) && ggml_hrx_fuse_absorbed(ctx, k)));
         }
     }
     if (!expert) {
@@ -1158,7 +1179,7 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
     ctx->dispatch_writes = cast ? &up_writes : nullptr;
     ok = ok && ggml_hrx_dispatch(ctx, ku, {2048, nt},
         {256, 8192, nt, int64_t(ggml_nbytes(wu) / 2), ggml_hrx_hc_span(m.silu), int64_t(wu->nb[1] / 2),
-         256, ggml_hrx_hc_bits(ggml_get_op_params_f32(m.pre, 0)), 2048, 8192, ggml_hrx_hc_span(post),
+         256, ggml_hrx_hc_bits(ggml_get_op_params_f32(m.pre, 0)), 2048, stride, stride * nt,
          2048, ggml_hrx_hc_span(m.pre)},
         {wu, &stage, post, m.pre, &inv, m.gamma, cast ? cast : m.pre});
     ctx->dispatch_writes = nullptr;
@@ -1168,6 +1189,116 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
         GGML_ABORT("%s: failed at nodes %d..%d", __func__, i, m.last);
     }
     return last;
+}
+
+// The counters of ggml_dsv4_hc_bf16. Each launch leaves them at 0. Recorded graphs keep the buffer, so it stays until the context is freed.
+static const ggml_tensor * ggml_hrx_hc_dec_sync(ggml_backend_hrx_context * ctx) {
+    if (ctx->hc_sync == nullptr) {
+        const size_t size = 256;
+        ggml_backend_buffer_t buffer = ggml_backend_buft_alloc_buffer(&ctx->device->buft, size);
+        if (buffer == nullptr) {
+            return nullptr;
+        }
+        ggml_backend_buffer_clear(buffer, 0);
+        ctx->hc_sync  = buffer;
+        ggml_tensor & t = ctx->hc_sync_tensor;
+        t        = {};
+        t.type   = GGML_TYPE_I8;
+        t.buffer = buffer;
+        t.data   = ggml_backend_buffer_get_base(buffer);
+        t.ne[0]  = (int64_t) size;
+        t.ne[1] = t.ne[2] = t.ne[3] = 1;
+        t.nb[0] = 1;
+        t.nb[1] = t.nb[2] = t.nb[3] = size;
+    }
+    return &ctx->hc_sync_tensor;
+}
+
+static bool ggml_hrx_hc_dec_f32(const ggml_tensor * t, int64_t n, size_t align) {
+    return t != nullptr && t->type == GGML_TYPE_F32 && ggml_nelements(t) == n && ggml_is_contiguous(t) && ggml_hrx_tensor_on_device(t) &&
+           ggml_hrx_offset(t) % align == 0;
+}
+
+// Qwen4 decode. The kernel uses the Qwen4 gate, normalization and mixing constants.
+int ggml_hrx_fuse_dsv4_hc_bf16(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
+    static const char * mode = std::getenv("GGML_HRX_HC_DEC_BF16");
+    const ggml_tensor * n = g->nodes[i];
+    const int64_t nt = n->ne[2];
+    if (!mode || std::strcmp(mode, "1") != 0 || ctx->npu != nullptr || std::strcmp(ctx->device->arch->name, "gfx1151") != 0 ||
+        n->op != GGML_OP_DSV4_HC_POST || nt < 1 || nt > 4) {
+        return -1;
+    }
+    ggml_hrx_hc_deferred_match m{};
+    if (ggml_hrx_hc_deferred_find(g, i, m) != nullptr || ggml_get_op_params_f32(m.norm, 0) != 1e-6f ||
+        ggml_get_op_params_f32(m.scale, 0) != 0.25f || ggml_get_op_params_f32(m.pre, 0) != 0.25f) {
+        return -1;
+    }
+    ggml_hrx_hc_gate gate;
+    std::vector<int> chain;
+    ggml_hrx_hc_match_gate(g, i, n, gate, &chain);
+    if (!gate.gated || gate.gi != 0.25f || gate.go != 2.0f) {
+        return -1;
+    }
+    // Qwen4 can trim the last layer to one output during a wide prefill.
+    if (gate.raw->op == GGML_OP_GET_ROWS && gate.raw->src[0]->ne[1] > nt) {
+        return -1;
+    }
+    const ggml_tensor * x   = n->src[0];
+    const ggml_tensor * res = n->src[1];
+    const ggml_tensor * wi  = m.inject->src[0];
+    const ggml_tensor * wd  = m.down->src[0];
+    const ggml_tensor * wu  = m.up->src[0];
+    if (!ggml_hrx_hc_dec_f32(res, 8192 * nt, 16) || !ggml_hrx_hc_dec_f32(m.gamma, 8192, 16) ||
+        !ggml_hrx_hc_dec_f32(m.inject, 4 * nt, 4) || !ggml_hrx_hc_dec_f32(m.pre, 2048 * nt, 4) ||
+        !ggml_hrx_hc_dec_f32(x, 2048 * nt, 16) || !ggml_hrx_hc_dec_f32(gate.raw, 4 * nt, 4) ||
+        !ggml_hrx_hc_dec_f32(n, 8192 * nt, 16)) {
+        return -1;
+    }
+    for (const ggml_tensor * w : {wi, wd, wu}) {
+        if (!ggml_hrx_tensor_on_device(w) || ggml_hrx_offset(w) % 2 != 0) {
+            return -1;
+        }
+    }
+
+    // The residual may be updated in place. Each later phase can reuse inputs after the preceding phase has finished.
+    const auto clash = [](const ggml_tensor * out, std::initializer_list<const ggml_tensor *> ins) {
+        for (const ggml_tensor * in : ins) {
+            if (ggml_hrx_overlap(out, in)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool in_place = n->data == res->data && n->buffer == res->buffer;
+    if ((!in_place && ggml_hrx_overlap(n, res)) || clash(n, {x, gate.raw, m.gamma, wi, wd, wu, m.inject, m.pre}) ||
+        clash(m.inject, {m.pre, wi, wd, wu}) || ggml_hrx_overlap(m.pre, wu)) {
+        return -1;
+    }
+    if (absorbed != nullptr) {
+        absorbed->insert(absorbed->end(), chain.begin(), chain.end());
+        return m.last;
+    }
+
+    ggml_hrx_kernel_desc desc;
+    desc.file   = "fused/dsv4_hc_bf16.loom";
+    desc.symbol = "ggml_dsv4_hc_bf16";
+    desc.config = { { "ggml.hc_dec.cols", std::to_string(nt) } };
+    ggml_hrx_kernel * kernel = ggml_hrx_get_kernel(ctx->device, desc);
+    const ggml_tensor * sync = ggml_hrx_hc_dec_sync(ctx);
+    const ggml_tensor * scratch = ggml_hrx_scratch(ctx, (size_t) nt * (8192 + 256) * sizeof(ggml_bf16_t));
+    if (kernel == nullptr || sync == nullptr || scratch == nullptr) {
+        GGML_ABORT("%s: failed to prepare nodes %d..%d", __func__, i, m.last);
+    }
+    const std::vector<const ggml_tensor *> writes = { n, m.inject, m.pre, sync };
+    const auto * saved = ctx->dispatch_writes;
+    ctx->dispatch_writes = &writes;
+    const bool ok = ggml_hrx_dispatch(ctx, kernel, { 65 }, {},
+        { res, x, gate.raw, m.gamma, n, wd, wi, m.inject, wu, m.pre, scratch, sync });
+    ctx->dispatch_writes = saved;
+    if (!ok) {
+        GGML_ABORT("%s: failed to run nodes %d..%d", __func__, i, m.last);
+    }
+    return m.last;
 }
 
 // Quantized HC down matvec with SCALE and SILU in the split reduce. Up and PRE stay normal nodes.

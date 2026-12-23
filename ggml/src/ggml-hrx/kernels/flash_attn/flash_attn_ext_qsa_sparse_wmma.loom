@@ -174,11 +174,11 @@ func.def inline @ggml_hrx_fa_qsa_next(%map: view<[%span]xi32>, %span: index, %ba
   %stripe = scalar.shli %mod_mask, %w : i32
   %max = index.sub %span, %c1 : index
   %pos, %remaining = scf.while(%p0 = %start : index) -> (index, i32) {
-    %p = index.assume %p0 [range(%p0, 0, 8192)] : index
+    %p = index.assume %p0 [range(%p0, 0, 8195)] : index
     %in = index.cmp ult, %p, %end : index
     %word = index.div %p, %c32 : index
     %index0 = index.add %base, %word : index
-    %index1 = index.assume %index0 [range(%index0, 0, 2097408)] : index
+    %index1 = index.assume %index0 [range(%index0, 0, 4194560)] : index
     %idx0 = index.min %index1, %max : index
     %idx = index.assume %idx0 [lt(%idx0, %span)] : index
     %bits = view.load %map[%idx] : view<[%span]xi32> -> i32
@@ -191,7 +191,7 @@ func.def inline @ggml_hrx_fa_qsa_next(%map: view<[%span]xi32>, %span: index, %ba
     %more = scalar.andi %in, %empty : i1
     scf.condition %more, %p, %live : i1, index, i32
   } do(%p: index, %unused: i32) {
-    %b = index.assume %p [range(%p, 0, 8192)] : index
+    %b = index.assume %p [range(%p, 0, 8195)] : index
     %rem = index.rem %b, %c32 : index
     %inc = index.sub %c32, %rem : index
     %next = index.add %b, %inc : index
@@ -200,7 +200,7 @@ func.def inline @ggml_hrx_fa_qsa_next(%map: view<[%span]xi32>, %span: index, %ba
   %offset_i = scalar.cttzi %remaining : i32
   %offset_n = index.cast %offset_i : i32 to index
   %offset = index.assume %offset_n [range(%offset_n, 0, 32)] : index
-  %p = index.assume %pos [range(%pos, 0, 8192)] : index
+  %p = index.assume %pos [range(%pos, 0, 8195)] : index
   %next = index.add %p, %offset : index
   %safe = index.min %next, %end : index
   func.return %safe : index
@@ -223,7 +223,7 @@ kernel.def target(@ggml_wave64) export("ggml_flash_attn_ext_qsa_sparse_wmma") @g
   %n_head = index.assume %n_head_in [range(%n_head_in, 1, 2147483647)] : index
   %d_k = index.assume %d_k_in [range(%d_k_in, 16, 256), multiple_of(%d_k_in, 16)] : index
   %d_v = index.assume %d_v_in [range(%d_v_in, 16, 256), multiple_of(%d_v_in, 16)] : index
-  %n_kv = index.assume %n_kv_in [range(%n_kv_in, 2048, 65536), multiple_of(%n_kv_in, 16)] : index
+  %n_kv = index.assume %n_kv_in [range(%n_kv_in, 2048, 131072), multiple_of(%n_kv_in, 16)] : index
   %hg = index.assume %hg_in [range(%hg_in, 1, 16)] : index
   %ratio = index.assume %ratio_in [range(%ratio_in, 1, 2147483647)] : index
   %r3 = index.assume %r3_in [range(%r3_in, 1, 2147483647)] : index
@@ -490,7 +490,7 @@ kernel.def target(@ggml_wave64) export("ggml_flash_attn_ext_qsa_sparse_wmma") @g
   %c31 = index.constant 31 : index
   %word_round = index.add %n_sub, %c31 : index
   %map_words = index.div %word_round, %c32 : index
-  %map_span = index.assume %map_span_in [range(%map_span_in, 1, 2097152)] : index
+  %map_span = index.assume %map_span_in [range(%map_span_in, 1, 4194304)] : index
   %map_view = buffer.view %map[%zero] : buffer -> view<[%map_span]xi32>
   %map_base = index.mul %tile, %map_words : index
   %wave4 = index.assume %wave [range(%wave, 0, 3)] : index

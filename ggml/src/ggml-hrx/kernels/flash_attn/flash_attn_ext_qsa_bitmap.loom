@@ -19,9 +19,9 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_qsa_bitmap") @ggml_flash
   kernel.launch.config workgroups(%tiles, %groups, %one) workgroup_size(%threads, %one, %one) : index
 } launch(%n_q_in: index, %n_kv_in: index, %words_in: index, %span_in: index, %mask: buffer, %bitmap: buffer) {
   %n_q = index.assume %n_q_in [range(%n_q_in, 127, 32768)] : index
-  %n_kv = index.assume %n_kv_in [range(%n_kv_in, 2048, 65536), multiple_of(%n_kv_in, 16)] : index
-  %words = index.assume %words_in [range(%words_in, 4, 128)] : index
-  %span = index.assume %span_in [range(%span_in, 1, 2097152)] : index
+  %n_kv = index.assume %n_kv_in [range(%n_kv_in, 2048, 131072), multiple_of(%n_kv_in, 16)] : index
+  %words = index.assume %words_in [range(%words_in, 4, 256)] : index
+  %span = index.assume %span_in [range(%span_in, 1, 4194304)] : index
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
@@ -70,7 +70,7 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_qsa_bitmap") @ggml_flash
     scf.if %first {
       %base = index.mul %pair, %words : index
       %out0 = index.add %base, %word : index
-      %out = index.assume %out0 [range(%out0, 0, 2097151), lt(%out0, %span)] : index
+      %out = index.assume %out0 [range(%out0, 0, 4194303), lt(%out0, %span)] : index
       %table = buffer.view %bitmap[%zero] : buffer -> view<[%span]xi32>
       view.store %packed, %table[%out] : i32, view<[%span]xi32>
     }

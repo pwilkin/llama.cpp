@@ -262,7 +262,62 @@ static void test_position_holes() {
     }
 }
 
+static void test_linear_qsa() {
+    qsa_prefix_state s(33024);
+    std::vector<uint32_t> slots(33024);
+    for (size_t i = 0; i < slots.size(); ++i) { slots[i] = i; }
+    GGML_ASSERT(s.apply(0, 0, slots));
+    for (int length : { 33024, 32771, 32770, 32769, 32768, 7, 4, 3, 2, 1 }) {
+        s.truncate(length);
+        const int n = (length + 255)/256*256;
+        const int blocks = n/4;
+        for (int w = 1; w <= std::min(4, length); ++w) {
+            GGML_ASSERT(s.apply(0, length - w, { slots.begin() + length - w, slots.begin() + length }));
+            std::vector<int32_t> map(n, -1), members(n, -1), axes(n, -1);
+            std::vector<float> bias(w*blocks, -1);
+            GGML_ASSERT(s.fill_linear_qsa(n, blocks, map.data(), members.data(), axes.data(), bias.data()));
+            for (int k = 0; k < n; ++k) {
+                GGML_ASSERT(map[k] == std::min({ k/4, length/4, blocks - 1 }));
+                GGML_ASSERT(members[k] == (k < length/4*4 ? k : 0));
+                GGML_ASSERT(axes[k] == (k%blocks < length/4 ? s.block_axis(k%blocks, k/blocks) : 0));
+            }
+            for (int i = 0; i < w; ++i) {
+                for (int b = 0; b < blocks; ++b) {
+                    const bool tail = b == length/4 || (b < length/4 && s.blk_start[b] >= s.tail_start(s.begin + i));
+                    GGML_ASSERT(bias[i*blocks+b] == (tail ? 1e9f : b < length/4 ? 0.0f : -std::numeric_limits<float>::infinity()));
+                }
+            }
+        }
+    }
+    s.reset();
+    GGML_ASSERT(s.apply(0, 0, { 0, 2, 1, 3 }));
+    int32_t map[4] = {};
+    GGML_ASSERT(!s.fill_linear_qsa(4, 1, map, nullptr, nullptr, nullptr));
+}
+
 int main() {
+    test_linear_qsa();
+    GGML_ASSERT(qsa_hrx_prefill_start(13) && !qsa_hrx_prefill_start(15));
+    GGML_ASSERT(qsa_hrx_prefill_start(7712) && !qsa_hrx_prefill_start(7713));
+    GGML_ASSERT(!qsa_hrx_prefill_start(16397));
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 16384, 4, false) == 4096);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 16384, 4, true) == 16384);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 15103, 4, true) == 12288);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 8195, 4, true) == 4096);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 8196, 4, true) == 8192);
+    GGML_ASSERT(qsa_hrx_prefill_limit(8192, 16384, 4, true) == 8192);
+    qsa_cells linear(16);
+    linear.add(0, 7, { 0 });
+    GGML_ASSERT(linear.cells.seq_is_linear(0));
+    GGML_ASSERT(!linear.cells.seq_is_linear(1));
+    linear.add(7, 8, { 0, 1 });
+    GGML_ASSERT(linear.cells.seq_is_linear(0));
+    linear.add(9, 10, { 0 });
+    GGML_ASSERT(!linear.cells.seq_is_linear(0));
+    linear.cells.rm(8);
+    GGML_ASSERT(linear.cells.seq_is_linear(0));
+    linear.cells.rm(3);
+    GGML_ASSERT(!linear.cells.seq_is_linear(0));
     test_scan_foreign_image();
     test_scalar_visibility();
     test_mrope_ranks();

@@ -1,3 +1,5 @@
+config.decl @ggml.hc.stride : %value: index where [range(%value, 8192, 8320), multiple_of(%value, 64)]
+config.decl @ggml.hc.read_bf : %value: index where [range(%value, 0, 1)]
 // Q8_0 weights with matrix ops. Weights and activations are rounded to f16. The sums are in f32 in the same order as in ggml_mul_mat_wmma.
 // The launch arguments are the same as in mul_mat.loom. The caller makes sure that K is a multiple of 32 and that x_s0 is 1.
 
@@ -50,8 +52,19 @@ func.def inline @ggml_hrx_mmq8_input8(%input: buffer, %x_span: index, %col_base:
   %index2 = index.min %index1, %span_last : index
   %clamped, %limit = index.assume %index2, %limit0 [lt(%index2, %limit0)] : index, index
   %extent = index.add %limit, %c7 : index
-  %input_view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xf32>
-  %values = vector.load %input_view[%clamped] : view<[%extent]xf32> -> vector<8xf32>
+  %bf = config.get @ggml.hc.read_bf : index
+  %c0 = index.constant 0 : index
+  %packed = index.cmp ne, %bf, %c0 : index
+  %values = scf.if %packed -> (vector<8xf32>) {
+    %view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xbf16>
+    %h = vector.load %view[%clamped] : view<[%extent]xbf16> -> vector<8xbf16>
+    %x = vector.extf %h : vector<8xbf16> to vector<8xf32>
+    scf.yield %x : vector<8xf32>
+  } else {
+    %input_view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xf32>
+    %x = vector.load %input_view[%clamped] : view<[%extent]xf32> -> vector<8xf32>
+    scf.yield %x : vector<8xf32>
+  }
   func.return %values : vector<8xf32>
 }
 
@@ -320,7 +333,7 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_q8_hc_pair_invrms_reg"
   %n_cols = index.assume %n_cols_in [range(%n_cols_in, 256, 32768)] : index
   %w_s1 = index.constant 4352 : index
   %w_span = index.constant 1114112 : index
-  %x_s1 = index.constant 8192 : index
+  %x_s1 = config.get @ggml.hc.stride : index
   %x_span = index.mul %n_cols, %x_s1 : index
   %bits = index.cast %scale_bits : index to i32
   %scale = scalar.bitcast %bits : i32 to f32
@@ -481,7 +494,7 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_q8_hc_pair_invrms_wide
   %n_cols = index.assume %n_cols_in [range(%n_cols_in, 256, 32768)] : index
   %w_s1 = index.constant 4352 : index
   %w_span = index.constant 1114112 : index
-  %x_s1 = index.constant 8192 : index
+  %x_s1 = config.get @ggml.hc.stride : index
   %x_span = index.mul %n_cols, %x_s1 : index
   %bits = index.cast %scale_bits : index to i32
   %scale = scalar.bitcast %bits : i32 to f32
@@ -806,8 +819,19 @@ func.def inline @ggml_hrx_mmq8_input8_at(%input: buffer, %x_span: index, %index:
   %index0 = index.assume %index [range(%index, 0, 2147483640)] : index
   %at, %limit = index.assume %index0, %limit0 [lt(%index0, %limit0)] : index, index
   %extent = index.add %limit, %c7 : index
-  %input_view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xf32>
-  %values = vector.load %input_view[%at] : view<[%extent]xf32> -> vector<8xf32>
+  %bf = config.get @ggml.hc.read_bf : index
+  %c0 = index.constant 0 : index
+  %packed = index.cmp ne, %bf, %c0 : index
+  %values = scf.if %packed -> (vector<8xf32>) {
+    %view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xbf16>
+    %h = vector.load %view[%at] : view<[%extent]xbf16> -> vector<8xbf16>
+    %x = vector.extf %h : vector<8xbf16> to vector<8xf32>
+    scf.yield %x : vector<8xf32>
+  } else {
+    %input_view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xf32>
+    %x = vector.load %input_view[%at] : view<[%extent]xf32> -> vector<8xf32>
+    scf.yield %x : vector<8xf32>
+  }
   func.return %values : vector<8xf32>
 }
 

@@ -1,0 +1,276 @@
+// Adapted from loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom, da364845 (MIT), program/head.loom.
+// Scratch byte offsets: F32 input 0, BF16 input 32768, group sums 49152, partial maxima 51200, cutoffs 67072.
+config.decl @ggml.head.cols : %value: index where [range(%value, 1, 4)]
+target.decl @ggml_wave32
+
+func.def pure inline @flash_next_head_screen_row_origin(%row: index) -> (offset) {
+  %screen_row_bytes = index.constant 576 : offset
+  %origin = index.scale %row, %screen_row_bytes : index, offset -> offset
+  func.return %origin : offset
+}
+
+// One lane contracts the same complete 32-value groups of two adjacent screen rows, %row
+// and %row + 1. A group value is (q - 1.5) * step with a 2-bit code q. Packet word w holds
+// group values 16w .. 16w + 15 (value 16w + 2m in bits [2m, 2m + 2), value 16w + 2m + 1 in
+// bits [16 + 2m, 18 + 2m)), so one shift, one mask and one OR turn a word into eight BF16
+// pairs: BF16 0x4300 | q is exactly 128 + q. The dot therefore carries 128 + q, and the
+// group's activation sum (%sums, once per batch) removes the offset:
+//   (q - 1.5) . x = (128 + q) . x - 129.5 * sum(x).
+// Both rows' steps and packets are issued before either is decoded, and each loaded
+// activation chunk feeds both rows. Every live token keeps its own accumulator per row.
+func.def inline @flash_next_head_q2_pair_partial(%group_size: index, %batch_size: index, %first: index, %end: index, %row: index, %lane: index, %stride: index, %sums: buffer, %input: buffer, %weight: buffer) -> (vector<[%group_size]xf32>, vector<[%group_size]xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %groups = index.constant 64 : index
+  %code_plane = index.constant 64 : offset
+  %factor_bytes = index.constant 1 : offset
+  // A step code c decodes to the F32 bits (c << 20) + (102 << 23).
+  %step_shift = scalar.constant 20 : i32
+  %step_base = scalar.constant 855638016 : i32
+  %packet_bytes = index.constant 8 : offset
+  %input_group_bytes = index.constant 64 : offset
+  %input_half_bytes = index.constant 32 : offset
+  %input_row_bytes = index.constant 4096 : offset
+  %origin = index.constant 49152 : offset
+  %first_origin = func.call pure @flash_next_head_screen_row_origin(%row) : (index) -> (offset)
+  %second_row = index.add %row, %c1 : index
+  %second_origin = func.call pure @flash_next_head_screen_row_origin(%second_row) : (index) -> (offset)
+  %first_codes_origin = index.add %first_origin, %code_plane : offset
+  %second_codes_origin = index.add %second_origin, %code_plane : offset
+  %c0_i32 = scalar.constant 0 : i32
+  %c2_i32 = scalar.constant 2 : i32
+  %shifts = vector.iota %c0_i32 step %c2_i32 : vector<8xi32>
+  // 0x00030003: one 2-bit code in each 16-bit half.
+  %code_mask = vector.splati 196611 : vector<8xi32>
+  // 0x43004300: BF16 128.0 in each 16-bit half.
+  %code_base = vector.splati 1124090624 : vector<8xi32>
+  %code_offset = scalar.constant 129.5 : f32
+  %activation_sums = buffer.view %sums[%origin] : buffer -> view<512xf32>
+  %zero = scalar.constant 0.0 : f32
+  %zero_pairs = vector.splatf 0.0 : vector<8xf32>
+  %initial = vector.splatf 0.0 : vector<[%group_size]xf32>
+  %result_a, %result_b = scf.for %group = [%lane to %groups step %stride](%sums_a = %initial : vector<[%group_size]xf32>, %sums_b = %initial : vector<[%group_size]xf32>) -> (vector<[%group_size]xf32>, vector<[%group_size]xf32>) {
+    %factor_delta = index.scale %group, %factor_bytes : index, offset -> offset
+    %packet_delta = index.scale %group, %packet_bytes : index, offset -> offset
+    %factor_origin_a = index.add %first_origin, %factor_delta : offset
+    %factor_origin_b = index.add %second_origin, %factor_delta : offset
+    %packet_origin_a = index.add %first_codes_origin, %packet_delta : offset
+    %packet_origin_b = index.add %second_codes_origin, %packet_delta : offset
+    %packet_view_a = buffer.view %weight[%packet_origin_a] : buffer -> view<2xi32>
+    %packet_view_b = buffer.view %weight[%packet_origin_b] : buffer -> view<2xi32>
+    %factor_view_a = buffer.view %weight[%factor_origin_a] : buffer -> view<1xi8>
+    %factor_view_b = buffer.view %weight[%factor_origin_b] : buffer -> view<1xi8>
+    %packed_a = vector.load %packet_view_a[0] : view<2xi32> -> vector<2xi32>
+    %packed_b = vector.load %packet_view_b[0] : view<2xi32> -> vector<2xi32>
+    %factor_code_a = view.load %factor_view_a[0] : view<1xi8> -> i8
+    %factor_code_b = view.load %factor_view_b[0] : view<1xi8> -> i8
+    %factor_wide_a = scalar.extui %factor_code_a : i8 to i32
+    %factor_wide_b = scalar.extui %factor_code_b : i8 to i32
+    %factor_shifted_a = scalar.shli %factor_wide_a, %step_shift : i32
+    %factor_shifted_b = scalar.shli %factor_wide_b, %step_shift : i32
+    %factor_bits_a = scalar.addi %factor_shifted_a, %step_base : i32
+    %factor_bits_b = scalar.addi %factor_shifted_b, %step_base : i32
+    %factor_a = scalar.bitcast %factor_bits_a : i32 to f32
+    %factor_b = scalar.bitcast %factor_bits_b : i32 to f32
+    %low_word_a = vector.extract %packed_a[0] : vector<2xi32> -> i32
+    %high_word_a = vector.extract %packed_a[1] : vector<2xi32> -> i32
+    %low_spread_a = vector.splat %low_word_a : vector<8xi32>
+    %high_spread_a = vector.splat %high_word_a : vector<8xi32>
+    %low_shifted_a = vector.shrui %low_spread_a, %shifts : vector<8xi32>
+    %high_shifted_a = vector.shrui %high_spread_a, %shifts : vector<8xi32>
+    %low_masked_a = vector.andi %low_shifted_a, %code_mask : vector<8xi32>
+    %high_masked_a = vector.andi %high_shifted_a, %code_mask : vector<8xi32>
+    %low_biased_a = vector.ori %low_masked_a, %code_base : vector<8xi32>
+    %high_biased_a = vector.ori %high_masked_a, %code_base : vector<8xi32>
+    %low_codes_a = vector.bitcast %low_biased_a : vector<8xi32> to vector<16xbf16>
+    %high_codes_a = vector.bitcast %high_biased_a : vector<8xi32> to vector<16xbf16>
+    %low_word_b = vector.extract %packed_b[0] : vector<2xi32> -> i32
+    %high_word_b = vector.extract %packed_b[1] : vector<2xi32> -> i32
+    %low_spread_b = vector.splat %low_word_b : vector<8xi32>
+    %high_spread_b = vector.splat %high_word_b : vector<8xi32>
+    %low_shifted_b = vector.shrui %low_spread_b, %shifts : vector<8xi32>
+    %high_shifted_b = vector.shrui %high_spread_b, %shifts : vector<8xi32>
+    %low_masked_b = vector.andi %low_shifted_b, %code_mask : vector<8xi32>
+    %high_masked_b = vector.andi %high_shifted_b, %code_mask : vector<8xi32>
+    %low_biased_b = vector.ori %low_masked_b, %code_base : vector<8xi32>
+    %high_biased_b = vector.ori %high_masked_b, %code_base : vector<8xi32>
+    %low_codes_b = vector.bitcast %low_biased_b : vector<8xi32> to vector<16xbf16>
+    %high_codes_b = vector.bitcast %high_biased_b : vector<8xi32> to vector<16xbf16>
+    %input_delta = index.scale %group, %input_group_bytes : index, offset -> offset
+    %next_a, %next_b = scf.for %ordinal = [%c0 to %batch_size step %c1](%current_a = %sums_a : vector<[%group_size]xf32>, %current_b = %sums_b : vector<[%group_size]xf32>) -> (vector<[%group_size]xf32>, vector<[%group_size]xf32>) unroll schedule(linear) {
+      %token = index.add %first, %ordinal : index
+      %active = index.cmp ult, %token, %end : index
+      %prior_a = vector.extract %current_a[%ordinal] : vector<[%group_size]xf32> -> f32
+      %prior_b = vector.extract %current_b[%ordinal] : vector<[%group_size]xf32> -> f32
+      %scalar_a, %scalar_b = scf.if %active -> (f32, f32) {
+        %row_delta = index.scale %token, %input_row_bytes : index, offset -> offset
+        %base = index.constant 32768 : offset
+        %input_row_origin = index.add %base, %row_delta : offset
+        %low_origin = index.add %input_row_origin, %input_delta : offset
+        %high_origin = index.add %low_origin, %input_half_bytes : offset
+        %low_view = buffer.view %input[%low_origin] : buffer -> view<16xbf16>
+        %high_view = buffer.view %input[%high_origin] : buffer -> view<16xbf16>
+        %low_values = vector.load %low_view[%c0] : view<16xbf16> -> vector<16xbf16>
+        %high_values = vector.load %high_view[%c0] : view<16xbf16> -> vector<16xbf16>
+        %sum_value = index.madd %ordinal, %groups, %group : index
+        %sum_slot = index.assume %sum_value [range(%sum_value, 0, 511)] : index
+        %activation_sum = view.load %activation_sums[%sum_slot] : view<512xf32> -> f32
+        %offset = scalar.mulf %activation_sum, %code_offset : f32
+        %low_pairs_a = vector.dot2f %low_codes_a, %low_values, %zero_pairs : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+        %low_pairs_b = vector.dot2f %low_codes_b, %low_values, %zero_pairs : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+        %pairs_a = vector.dot2f %high_codes_a, %high_values, %low_pairs_a : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+        %pairs_b = vector.dot2f %high_codes_b, %high_values, %low_pairs_b : vector<16xbf16>, vector<16xbf16>, vector<8xf32>
+        %dot_a = vector.reduce<addf> %pairs_a, %zero : vector<8xf32>, f32
+        %dot_b = vector.reduce<addf> %pairs_b, %zero : vector<8xf32>, f32
+        %centered_a = scalar.subf %dot_a, %offset : f32
+        %centered_b = scalar.subf %dot_b, %offset : f32
+        %group_sum_a = scalar.mulf %centered_a, %factor_a : f32
+        %group_sum_b = scalar.mulf %centered_b, %factor_b : f32
+        %sum_a = scalar.addf %prior_a, %group_sum_a : f32
+        %sum_b = scalar.addf %prior_b, %group_sum_b : f32
+        scf.yield %sum_a, %sum_b : f32, f32
+      } else {
+        scf.yield %prior_a, %prior_b : f32, f32
+      }
+      %updated_a = vector.insert %scalar_a into %current_a[%ordinal] : f32, vector<[%group_size]xf32>
+      %updated_b = vector.insert %scalar_b into %current_b[%ordinal] : f32, vector<[%group_size]xf32>
+      scf.yield %updated_a, %updated_b : vector<[%group_size]xf32>, vector<[%group_size]xf32>
+    }
+    scf.yield %next_a, %next_b : vector<[%group_size]xf32>, vector<[%group_size]xf32>
+  }
+  func.return %result_a, %result_b : vector<[%group_size]xf32>, vector<[%group_size]xf32>
+}
+
+kernel.def target(@ggml_wave32) export("ggml_head_prepare") @ggml_head_prepare(%blocks: index) {
+  %one = index.constant 1 : index
+  %size = index.constant 64 : index
+  kernel.launch.config workgroups(%blocks, %one, %one) workgroup_size(%size, %one, %one) : index
+} launch(%src: buffer, %stage: buffer) {
+  %z = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %wg = kernel.workgroup.id<x> : index
+  %t = kernel.workitem.id<x> : index
+  %c64 = index.constant 64 : index
+  %i = index.madd %wg, %c64, %t : index
+  %h = index.constant 32768 : offset
+  %a = index.constant 49152 : offset
+  %src_step = index.constant 128 : offset
+  %half_step = index.constant 64 : offset
+  %off = index.scale %i, %src_step : index, offset -> offset
+  %delta = index.scale %i, %half_step : index, offset -> offset
+  %half_off = index.add %h, %delta : offset
+  %in = buffer.view %src[%off] : buffer -> view<32xf32>
+  %exact = buffer.view %stage[%off] : buffer -> view<32xf32>
+  %half = buffer.view %stage[%half_off] : buffer -> view<32xbf16>
+  %sums = buffer.view %stage[%a] : buffer -> view<512xf32>
+  %x = vector.load %in[0] : view<32xf32> -> vector<32xf32>
+  %y = vector.fptrunc %x : vector<32xf32> to vector<32xbf16>
+  %f = vector.extf %y : vector<32xbf16> to vector<32xf32>
+  %zero = scalar.constant 0.0 : f32
+  %sum = vector.reduce<addf> %f, %zero : vector<32xf32>, f32
+  %j = index.assume %i [range(%i, 0, 255)] : index
+  vector.store %x, %exact[0] : vector<32xf32>, view<32xf32>
+  vector.store %y, %half[0] : vector<32xbf16>, view<32xbf16>
+  view.store %sum, %sums[%j] : f32, view<512xf32>
+  kernel.return
+}
+
+kernel.def target(@ggml_wave32) export("ggml_head_screen") @ggml_head_screen(%blocks: index) {
+  %one = index.constant 1 : index
+  %size = index.constant 128 : index
+  kernel.launch.config workgroups(%blocks, %one, %one) workgroup_size(%size, %one, %one) : index
+} launch(%stage: buffer, %weight: buffer, %dst: buffer) {
+  %z = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %wg = kernel.workgroup.id<x> : index
+  %t = kernel.workitem.id<x> : index
+  %n = config.get @ggml.head.cols : index
+  %c2 = index.constant 2 : index
+  %c8 = index.constant 8 : index
+  %c32 = index.constant 32 : index
+  %rows = index.constant 248320 : index
+  %wave = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+  %pair = index.mul %wave, %c2 : index
+  %row = index.madd %wg, %c8, %pair : index
+  %a, %b = func.call @flash_next_head_q2_pair_partial(%n, %n, %c0, %n, %row, %lane, %c32, %stage, %stage, %weight) : (index, index, index, index, index, index, index, buffer, buffer, buffer) -> (vector<[%n]xf32>, vector<[%n]xf32>)
+  %sa = kernel.subgroup.reduce<addf> %a : vector<[%n]xf32>
+  %sb = kernel.subgroup.reduce<addf> %b : vector<[%n]xf32>
+  %leader = index.cmp eq, %lane, %c0 : index
+  scf.if %leader {
+    scf.for %col = [%c0 to %n step %c1] unroll schedule(linear) {
+      %i = index.madd %col, %rows, %row : index
+      %bytes = index.constant 4 : offset
+      %off = index.scale %i, %bytes : index, offset -> offset
+      %out = buffer.view %dst[%off] : buffer -> view<2xf32>
+      %x = vector.extract %sa[%col] : vector<[%n]xf32> -> f32
+      %y = vector.extract %sb[%col] : vector<[%n]xf32> -> f32
+      view.store %x, %out[0] : f32, view<2xf32>
+      view.store %y, %out[1] : f32, view<2xf32>
+    }
+  }
+  kernel.return
+}
+
+kernel.def target(@ggml_wave32) export("ggml_head_partial") @ggml_head_partial(%blocks: index) {
+  %one = index.constant 1 : index
+  %size = index.constant 256 : index
+  kernel.launch.config workgroups(%blocks, %one, %one) workgroup_size(%size, %one, %one) : index
+} launch(%dst: buffer, %stage: buffer) {
+  %z = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %wg = kernel.workgroup.id<x> : index
+  %t = kernel.workitem.id<x> : index
+  %bytes = index.constant 1024 : offset
+  %off = index.scale %wg, %bytes : index, offset -> offset
+  %scores = buffer.view %dst[%off] : buffer -> view<256xf32>
+  %i = index.assume %t [range(%t, 0, 255)] : index
+  %v = view.load %scores[%i] : view<256xf32> -> f32
+  %m = kernel.workgroup.reduce<maxnumf> %v : f32
+  %leader = index.cmp eq, %t, %c0 : index
+  scf.if %leader {
+    %base = index.constant 51200 : offset
+    %parts = buffer.view %stage[%base] : buffer -> view<3880xf32>
+    %slot = index.assume %wg [range(%wg, 0, 3879)] : index
+    view.store %m, %parts[%slot] : f32, view<3880xf32>
+  }
+  kernel.return
+}
+
+kernel.def target(@ggml_wave32) export("ggml_head_cutoff") @ggml_head_cutoff(%blocks: index) {
+  %one = index.constant 1 : index
+  %size = index.constant 256 : index
+  kernel.launch.config workgroups(%blocks, %one, %one) workgroup_size(%size, %one, %one) : index
+} launch(%stage: buffer) {
+  %z = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %wg = kernel.workgroup.id<x> : index
+  %t = kernel.workitem.id<x> : index
+  %base = index.constant 51200 : offset
+  %parts = buffer.view %stage[%base] : buffer -> view<3880xf32>
+  %c970 = index.constant 970 : index
+  %c256 = index.constant 256 : index
+  %low = scalar.constant -3.4e38 : f32
+  %v = scf.for %j = [%t to %c970 step %c256](%acc = %low : f32) -> (f32) {
+    %i = index.madd %wg, %c970, %j : index
+    %slot = index.assume %i [range(%i, 0, 3879)] : index
+    %x = view.load %parts[%slot] : view<3880xf32> -> f32
+    %next = scalar.maxnumf %acc, %x : f32
+    scf.yield %next : f32
+  }
+  %m = kernel.workgroup.reduce<maxnumf> %v : f32
+  %leader = index.cmp eq, %t, %c0 : index
+  scf.if %leader {
+    %margin = scalar.constant 12.25 : f32
+    %cutoff = scalar.subf %m, %margin : f32
+    %off = index.constant 67072 : offset
+    %cuts = buffer.view %stage[%off] : buffer -> view<4xf32>
+    %col = index.assume %wg [range(%wg, 0, 3)] : index
+    view.store %cutoff, %cuts[%col] : f32, view<4xf32>
+  }
+  kernel.return
+}

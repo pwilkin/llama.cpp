@@ -65,6 +65,11 @@ struct ggml_hrx_device_context {
     // Locks buffer fills, copies and uploads that run outside a backend stream.
     std::mutex   buffer_mutex;
     hrx_stream_t buffer_stream  = nullptr;
+    // GGML_HRX_SHARED_STREAM=1: one in-order stream for every backend of the device, so work of different contexts
+    // (MTP draft and target) needs no cross-stream wait
+    hrx_stream_t shared_stream  = nullptr;
+    int          shared_users   = 0;
+    std::mutex   shared_stream_mutex;
     // True until the host waits for buffer_stream. A flush is not enough: transfer_queue reads do not wait for buffer_stream.
     bool         upload_pending = false;
     ggml_backend_buffer_t relative_pos_scratch = nullptr;
@@ -86,7 +91,36 @@ struct ggml_hrx_fa_cls_slot {
     ggml_tensor tensor  = {};
 };
 
+struct ggml_hrx_snapshot {
+    ggml_hrx_kernel * restore = nullptr;
+    hrx_stream_t producer = nullptr;
+    bool deferred = false;
+    unsigned pending = 0;
+    int input = 0; // -1 needs a dense read, 0 works with either layout, positive values encode slot + 1.
+
+    void mark(hrx_stream_t stream) {
+        if (producer != stream) {
+            if (producer) {
+                hrx_stream_release(producer);
+            }
+            producer = stream;
+            hrx_stream_retain(producer);
+        }
+        pending = deferred ? 15u : 6u;
+    }
+
+    ~ggml_hrx_snapshot() {
+        if (producer) {
+            hrx_stream_release(producer);
+        }
+    }
+};
+
+bool ggml_hrx_restore_input(ggml_tensor * row, ggml_hrx_snapshot & state);
+std::shared_ptr<ggml_hrx_snapshot> ggml_hrx_gdn_snapshot(const ggml_tensor * t);
+
 struct ggml_backend_hrx_context {
+    std::vector<std::shared_ptr<ggml_hrx_snapshot>> snapshots;
     ggml_hrx_device_context * device      = nullptr;
     hrx_stream_t              stream      = nullptr;
     std::string               name;
@@ -99,6 +133,8 @@ struct ggml_backend_hrx_context {
     ggml_hrx_fa_cls_slot               fa_cls_slots[4] = {};
     uint64_t                           fa_cls_clock = 0;
     std::vector<ggml_backend_buffer_t> fa_cls_buffers;
+    ggml_backend_buffer_t              hc_sync = nullptr; // counters of ggml_dsv4_hc_bf16 (ops/dsv4-hc.cpp)
+    ggml_tensor                        hc_sync_tensor = {};
 
     // Mapped host memory for get_tensor_async. The stream copies into it. synchronize copies it to the caller memory.
     struct readback_copy {
@@ -125,6 +161,8 @@ struct ggml_backend_hrx_context {
         ggml_type             src_type[GGML_MAX_SRC];
     };
     struct graph_cache {
+        std::vector<std::shared_ptr<ggml_hrx_snapshot>> snapshot_reads;
+        std::vector<std::shared_ptr<ggml_hrx_snapshot>> snapshots;
         uint64_t                uid  = 0;
         std::vector<node_props> props;
         hrx_graph_exec_t        exec = nullptr;

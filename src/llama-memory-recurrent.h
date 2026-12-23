@@ -116,6 +116,9 @@ public:
     // per layer
     std::vector<ggml_tensor *> r_l;
     std::vector<ggml_tensor *> s_l;
+    using rollback_fn = bool (*)(ggml_tensor * const *, size_t, int);
+    rollback_fn rollback_gdn = nullptr;
+    std::vector<ggml_tensor *> rollback_rows;
     // a second conv history that must stay replicated across devices, so it cannot share the r row
     std::vector<ggml_tensor *> p_l;
 

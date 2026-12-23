@@ -417,6 +417,14 @@ public:
         return ext[(--it)->second].tok;
     }
 
+    // replace the token of the cells of seq_id at position p (a draft token that was only known after its batch ran)
+    void seq_pos_set_tok(llama_seq_id seq_id, llama_pos p, llama_token tok) {
+        const auto & sp = seq_pos[seq_id];
+        for (auto it = sp.lower_bound({ p, 0 }); it != sp.end() && it->first == p; ++it) {
+            ext[it->second].tok = tok;
+        }
+    }
+
     // note: call only if the cell is not empty and the seq_id is not in the cell
     void seq_add(uint32_t i, llama_seq_id seq_id) {
         assert(i < pos.size());
@@ -447,6 +455,18 @@ public:
         assert(seq_id < LLAMA_MAX_SEQ);
 
         return seq_pos[seq_id].size();
+    }
+
+    bool seq_is_linear(llama_seq_id seq_id) const {
+        const uint32_t n = get_used();
+        if (n != used_max_p1() || n != seq_n_cells(seq_id)) {
+            return false;
+        }
+        uint32_t mismatch = 0;
+        for (uint32_t j = 0; j < n; ++j) {
+            mismatch |= uint32_t(pos[j]) ^ j;
+        }
+        return mismatch == 0;
     }
 
     // number of cells that contain seq_id at a position >= p_min

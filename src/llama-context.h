@@ -165,7 +165,13 @@ struct llama_context {
                        ggml_status & ret);
 
     int encode(const llama_batch_ext & batch_inp);
-    int decode(const llama_batch_ext & batch_inp);
+    int decode(const llama_batch_ext & batch_inp, bool greedy = false);
+    bool hrx_propose(llama_batch_ext & batch, llama_token * ids, bool deferred = false);
+    // LLAMA_HRX_SPEC_DEVICE: the drafts of a deferred hrx_propose stay on the device until the target verified them
+    bool hrx_propose_finish(llama_token * ids);
+    bool hrx_spec_link(llama_context & draft);
+    void hrx_spec_arm() { spec_armed = spec_ids != nullptr; }
+    void hrx_set_tokens(llama_seq_id seq_id, llama_pos pos0, const llama_token * tokens, int32_t n);
 
     // compat version
     int encode(const llama_batch & batch_inp);
@@ -492,6 +498,33 @@ private:
     };
     std::unique_ptr<verifier_graph_cache> verifier_graphs;
     bool verifier_graphs_enabled = false;
+    struct draft_chain {
+        bool invalidated = false;
+        int step = 0;
+        llm_graph_result * prev = nullptr;
+        llm_graph_result * results[3] = {};
+        llama_token best[3] = {};
+        llama_token candidates[3][10] = {};
+        float scores[3][10] = {};
+        std::vector<float> rows;
+    };
+    draft_chain * chain = nullptr;
+    draft_chain pending_chain;                      // the chain of a deferred hrx_propose, finished by hrx_propose_finish
+    bool        pending_deferred = false;
+    llama_pos   pending_start    = 0;
+    ggml_tensor *           spec_ids = nullptr;     // target: I32 [4], rows 1..3 written by the draft chain
+    ggml_context_ptr        spec_ctx;
+    ggml_backend_buffer_ptr spec_buf;
+    bool                    spec_armed = false;     // the next 4-token decode takes its drafts from spec_ids
+    bool                    spec_active = false;    // the current decode does
+    ggml_tensor *           spec_dst[3] = {};       // draft: views of the target's spec_ids rows 1..3
+    ggml_backend_t          spec_dst_backend = nullptr;
+    ggml_backend_t          spec_backend = nullptr;     // target: its HRX backend
+    ggml_backend_t          spec_src_backend = nullptr; // target: the draft backend that writes spec_ids
+    bool                 (*spec_wait)(ggml_backend_t dst, ggml_backend_t src) = nullptr;
+    // the linked contexts share one device stream: a stream wait also waits for the other context, so skip it when this one has no work in flight
+    bool                    own_idle = true;
+    bool skip_sync() const { return own_idle && (spec_buf || spec_dst_backend); }
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;
@@ -501,6 +534,12 @@ private:
     std::vector<ggml_context_ptr>        vsub_ctxs;
     std::vector<ggml_backend_buffer_ptr> vsub_bufs;
     // device buffer with enabled layer inputs, [n_layer_inp*n_embd, n_batch], row = batch index
+    void init_head_screen();
+    bool                    head_screen_checked = false;
+    ggml_context_ptr        ctx_head_screen;
+    ggml_backend_buffer_ptr buf_head_screen;
+    ggml_tensor *           head_screen = nullptr;
+
     ggml_context_ptr        ctx_layer_inp_dev;
     ggml_backend_buffer_ptr buf_layer_inp_dev;
     ggml_tensor *           layer_inp_dev = nullptr;
@@ -520,6 +559,13 @@ private:
     ggml_context_ptr        ctx_h_nextn_dev;
     ggml_backend_buffer_ptr buf_h_nextn_dev;
     ggml_tensor *           h_nextn_dev = nullptr;
+    ggml_tensor * nextn_logits = nullptr;
+    llama_token nextn_winners[4];
+    int32_t nextn_ids[8];
+    float nextn_scores[8];
+    int64_t nextn_cached = 0;
+    int64_t nextn_pending = 0;
+    std::vector<float> nextn_cache;
     ggml_backend_dev_t      h_nextn_dev_dev = nullptr;
     ggml_backend_t          h_nextn_backend = nullptr;
     ggml_backend_event_ptr  ev_h_nextn_written;

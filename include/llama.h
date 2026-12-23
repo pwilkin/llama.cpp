@@ -334,6 +334,9 @@ extern "C" {
     enum llama_process_type {
         LLAMA_PROCESS_TYPE_ENCODE,
         LLAMA_PROCESS_TYPE_DECODE,
+        // Caller only consumes the argmax. Opt-in backends may approximate logits and change the winner.
+        // Check llama_get_sampled_token_ith() before reading logits. A selected token can replace its logits.
+        LLAMA_PROCESS_TYPE_DECODE_GREEDY,
     };
 
     struct llama_model_kv_override {

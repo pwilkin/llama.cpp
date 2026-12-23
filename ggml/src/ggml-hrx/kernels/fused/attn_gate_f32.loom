@@ -59,6 +59,8 @@ kernel.def target(@ggml_wave64) export("ggml_attn_gate_f32") @ggml_attn_gate_f32
   kernel.return
 }
 
+config.decl @ggml.gate.bf16 : %v: index where [range(%v, 0, 1)]
+
 // The same for n token rows (prefill): row t of the gate view starts at t * gate_s2. Grid y is the row. Four values of a row with
 // one 16-byte load or store of each tensor: head_dim, the strides and spans are multiples of 4 (the caller checks).
 kernel.def target(@ggml_wave64) export("ggml_attn_gate_rows_f32") @ggml_attn_gate_rows_f32(%n4: index, %rows: index) {
@@ -113,7 +115,6 @@ kernel.def target(@ggml_wave64) export("ggml_attn_gate_rows_f32") @ggml_attn_gat
     %y_ext = index.add %y_lim, %c3 : index
     %gv = buffer.view %gate[%zero] : buffer -> view<[%g_ext]xf32>
     %xv = buffer.view %x[%zero] : buffer -> view<[%x_ext]xf32>
-    %yv = buffer.view %y[%zero] : buffer -> view<[%y_ext]xf32>
     %g4 = vector.load %gv[%gof] : view<[%g_ext]xf32> -> vector<4xf32>
     %a4 = vector.load %xv[%xof] : view<[%x_ext]xf32> -> vector<4xf32>
     %g0 = vector.extract %g4[0] : vector<4xf32> -> f32
@@ -133,7 +134,17 @@ kernel.def target(@ggml_wave64) export("ggml_attn_gate_rows_f32") @ggml_attn_gat
     %p2 = scalar.mulf %a2, %s2 : f32
     %p3 = scalar.mulf %a3, %s3 : f32
     %p4 = vector.from_elements %p0, %p1, %p2, %p3 : vector<4xf32>
-    vector.store %p4, %yv[%yof] : vector<4xf32>, view<[%y_ext]xf32>
+    %bf = config.get @ggml.gate.bf16 : index
+    %bf_one = index.constant 1 : index
+    %pack = index.cmp eq, %bf, %bf_one : index
+    scf.if %pack {
+      %b = vector.fptrunc %p4 : vector<4xf32> to vector<4xbf16>
+      %bv = buffer.view %y[%zero] : buffer -> view<[%y_ext]xbf16>
+      vector.store %b, %bv[%yof] : vector<4xbf16>, view<[%y_ext]xbf16>
+    } else {
+      %yv = buffer.view %y[%zero] : buffer -> view<[%y_ext]xf32>
+      vector.store %p4, %yv[%yof] : vector<4xf32>, view<[%y_ext]xf32>
+    }
   }
   kernel.return
 }

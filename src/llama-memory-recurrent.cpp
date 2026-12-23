@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -122,6 +123,25 @@ llama_memory_recurrent::llama_memory_recurrent(
         LLAMA_LOG_INFO("%s: %10s RS buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
     }
 
+    const char * mode = std::getenv("GGML_HRX_GDN_ROLLBACK");
+    if (mode && (std::strcmp(mode, "1") == 0 || std::strcmp(mode, "3") == 0) && !no_alloc && model.arch == LLM_ARCH_QWEN4EXP &&
+        size == 1 && n_seq_max == 1 && n_rs_seq == 3) {
+        for (auto * t : s_l) {
+            if (t) {
+                rollback_rows.push_back(t);
+            }
+        }
+        if (!rollback_rows.empty()) {
+            auto * dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(rollback_rows.front()->buffer));
+            auto * reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+            auto fn = reg ? reinterpret_cast<rollback_fn>(ggml_backend_reg_get_proc_address(reg, "ggml_backend_hrx_gdn_rollback")) : nullptr;
+            if (fn && fn(rollback_rows.data(), rollback_rows.size(), mode[0] == '3' ? -3 : -1)) {
+                rollback_gdn = fn;
+                LLAMA_LOG_INFO("%s: enabled HRX compact GDN rollback for %zu layers\n", __func__, rollback_rows.size());
+            }
+        }
+    }
+
     if (is_empty()) {
         if (n_rs_seq > 0) {
             n_rs_seq = 0;
@@ -143,6 +163,9 @@ llama_memory_recurrent::llama_memory_recurrent(
 }
 
 void llama_memory_recurrent::clear(bool data) {
+    if (rollback_gdn) {
+        GGML_ASSERT(rollback_gdn(rollback_rows.data(), rollback_rows.size(), -2));
+    }
     for (int32_t i = 0; i < (int32_t) size; ++i) {
         cells[i].pos = -1;
         cells[i].seq_id.clear();
@@ -181,6 +204,9 @@ bool llama_memory_recurrent::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos
 
     const bool rm_all = p0 == 0 && p1 == std::numeric_limits<llama_pos>::max();
     if (rm_all) {
+        if (rollback_gdn) {
+            GGML_ASSERT(rollback_gdn(rollback_rows.data(), rollback_rows.size(), -2));
+        }
         set_rs_idx(seq_id, 0);
     }
 
@@ -835,6 +861,9 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
                 }
             }
 
+            if (rollback_gdn && rs_idx_cur < 4) {
+                GGML_ASSERT(rollback_gdn(rollback_rows.data(), rollback_rows.size(), rs_idx_cur));
+            }
             const uint32_t cell_id = rs_idx_cur * size + (cell.src >= 0 ? cell.src : (int32_t) i);
             if (cell_ranges_data.empty() || cell_ranges_data.back().second != cell_id) {
                 cell_ranges_data.emplace_back(cell_id, cell_id + 1);
@@ -880,6 +909,9 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
 }
 
 void llama_memory_recurrent::state_read(llama_io_read_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) {
+    if (rollback_gdn) {
+        GGML_ASSERT(rollback_gdn(rollback_rows.data(), rollback_rows.size(), -2));
+    }
     GGML_UNUSED(flags);
 
     uint32_t cell_count;
@@ -1335,6 +1367,13 @@ bool llama_memory_recurrent_context::apply() {
         return true;
     }
 
+    if (mem->rollback_gdn) {
+        const int row = mem->rs_idx[0];
+        if (ubatches[i_next].n_seq_tokens != 4 && row < 4) {
+            GGML_ASSERT(mem->rollback_gdn(mem->rollback_rows.data(), mem->rollback_rows.size(), row));
+        }
+        GGML_ASSERT(mem->rollback_gdn(mem->rollback_rows.data(), mem->rollback_rows.size(), 4 + row));
+    }
     mem->find_slot(ubatches[i_next]);
 
     return true;

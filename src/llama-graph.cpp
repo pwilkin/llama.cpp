@@ -221,6 +221,9 @@ void llm_graph_input_embd_h::bind_resident(ggml_backend_sched_t sched, const lla
 
 void llm_graph_input_embd_h::set_input(const llama_ubatch * ubatch) {
     ASSERT_EMBD_OR_TOKEN(*ubatch);
+    if (feedback) {
+        return;
+    }
 
     const int64_t n_tokens = ubatch->n_tokens;
 
@@ -1556,6 +1559,10 @@ void llm_graph_result::reset() {
     t_inp_embd    = nullptr;
     t_logits      = nullptr;
     t_logits_candidate_ids = nullptr;
+    draft_prev = nullptr;
+    draft_id = draft_input = draft_state = nullptr;
+    t_greedy_ids = nullptr;
+    t_greedy_scores = nullptr;
     t_embd        = nullptr;
     t_embd_pooled = nullptr;
     t_h_nextn     = nullptr;
@@ -4446,7 +4453,19 @@ ggml_tensor * llm_graph_context::build_rs(
     if (allow_inplace && !get_state_rows) {
         inplace_mode = inp->s_copy_main_identity ? LLM_RS_INPLACE_IDENTITY : LLM_RS_INPLACE_COPY;
         const int64_t i0 = inplace_mode == LLM_RS_INPLACE_IDENTITY ? n_seqs : 0;
-        state_copy = ggml_view_1d(ctx0, inp->s_copy, inp->s_copy->ne[0] - i0, i0*inp->s_copy->nb[0]);
+        // HRX gfx1151 scheduled 61 empty copies per Qwen4 token. Share the view until the scheduler skips empty inputs.
+        static const char * share = getenv("LLAMA_HRX_RS_TAIL");
+        const auto * base = s->view_src ? s->view_src : s;
+        const auto dev = i0 == 1 && inp->s_copy->ne[0] == 1 && model.arch == LLM_ARCH_QWEN4EXP &&
+                         share && strcmp(share, "1") == 0 && base->buffer ?
+                         ggml_backend_buft_get_device(ggml_backend_buffer_get_type(base->buffer)) : nullptr;
+        const auto reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+        if (reg && strcmp(ggml_backend_reg_name(reg), "HRX") == 0 &&
+                strstr(ggml_backend_dev_description(dev), "(gfx1151)")) {
+            state_copy = inp->s_copy_tail;
+        } else {
+            state_copy = ggml_view_1d(ctx0, inp->s_copy, inp->s_copy->ne[0] - i0, i0*inp->s_copy->nb[0]);
+        }
     }
 
     return build_rs(s, state_copy, inp->s_copy_main, state_size, n_seqs,
@@ -4965,6 +4984,13 @@ void llm_graph_context::build_sampling() const {
             if (data.candidates != nullptr) {
                 if (active) {
                     res->t_candidates[row] = data.candidates;
+                    if (res->draft_input && res->t_logits_candidate_ids && data.logits &&
+                        ggml_nelements(data.logits) == 10 && ggml_nelements(data.candidates) == 10) {
+                        auto * best = ggml_argmax(ctx0, ggml_reshape_1d(ctx0, data.logits, 10));
+                        res->draft_id = ggml_get_rows(ctx0, ggml_reshape_2d(ctx0, data.candidates, 1, 10), best);
+                        res->t_sampling_all.push_back(res->draft_id);
+                        ggml_build_forward_expand(gf, res->draft_id);
+                    }
                 }
                 outs[1] = data.candidates;
                 ggml_build_forward_select(gf, outs.data(), outs.size(), i_out);

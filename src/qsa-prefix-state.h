@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <tuple>
+#include <limits>
 #include <vector>
 
 // The tracked prefix holds one sequence's cells in the attention mask's order: rank k is the k-th cell by
@@ -136,6 +137,48 @@ struct qsa_prefix_state {
         if (!ranked()) { return blk_start[b]; }
         const size_t k = blk_rank[b];
         return a == 1 ? y_of[k] : a == 2 ? x_of[k] : pos_of[k];
+    }
+    // A linear position sequence can still have reordered physical cache slots after a rollback.
+    bool fill_linear_qsa(int64_t n_kv, int64_t blocks, int32_t * map, int32_t * members, int32_t * axes, float * bias) const {
+        const int64_t length = cells.size();
+        const int64_t full = length/4;
+        if (!valid || !identity() || end != length || begin < 0 || begin >= end || length > n_kv ||
+                full != int64_t(complete()) || blocks < (length + 3)/4 || !map) {
+            return false;
+        }
+        int32_t mismatch = 0;
+        for (int32_t k = 0; k < end; ++k) {
+            mismatch |= cells[k] ^ k;
+        }
+        if (mismatch) {
+            return false;
+        }
+
+        for (int64_t k = 0; k < full*4; ++k) {
+            map[k] = int32_t(k/4);
+        }
+        std::fill(map + full*4, map + n_kv, int32_t(std::min(full, blocks - 1)));
+        if (members) {
+            std::copy_n(cells.data(), full*4, members);
+            std::fill(members + full*4, members + blocks*4, 0);
+        }
+        if (axes) {
+            for (int a = 0; a < 4; ++a) {
+                std::copy_n(blk_start.data(), full, axes + a*blocks);
+                std::fill(axes + a*blocks + full, axes + (a + 1)*blocks, 0);
+            }
+        }
+        if (bias) {
+            for (int64_t i = begin; i < end; ++i) {
+                float * row = bias + (i - begin)*blocks;
+                const int64_t tail = (i + 1)/4;
+                const int64_t stop = std::min(full + 1, blocks);
+                std::fill(row, row + tail, 0.0f);
+                std::fill(row + tail, row + stop, 1e9f);
+                std::fill(row + stop, row + blocks, -std::numeric_limits<float>::infinity());
+            }
+        }
+        return true;
     }
     // the start of a query's own (incomplete) block, in the units of blk_start; the query is rank k
     int32_t tail_start(size_t k) const { return ranked() ? int32_t((k + 1)/4*4) : (pos_of[k] + 1)/4*4; }

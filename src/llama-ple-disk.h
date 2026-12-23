@@ -42,9 +42,14 @@ struct llama_ple_disk {
 
     bool page_cached() const; // false when reads bypass the page cache (O_DIRECT)
 
+    // LLAMA_PLE_PRELOAD=1: the anonymous mapping that holds the whole table and the offset of row 0 in it.
+    // Waits up to wait_ms for the background read to finish; false if there is no preload or it is not done.
+    bool preloaded(uint8_t ** map, size_t * len, size_t * row0, int64_t wait_ms) const;
+
     int64_t     n_rows()   const;
     int64_t     ne0()      const;
     size_t      row_size() const;
+    ggml_type   type()     const;
     std::string describe() const;
 
     struct impl;

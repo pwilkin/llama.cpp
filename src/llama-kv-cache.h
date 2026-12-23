@@ -281,6 +281,7 @@ public:
     //   prev, n=2: A -> [NULL, NULL], B -> [NULL, A], 3rd X -> [X, X], C -> [X, X]
     // note: used by n-gram input embeddings
     void get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const;
+    void seq_set_tok(llama_seq_id seq_id, llama_pos p, llama_token tok);
 
 private:
     const llama_model & model;

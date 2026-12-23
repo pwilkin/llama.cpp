@@ -173,6 +173,7 @@ public:
     void set_input(const llama_ubatch * ubatch) override;
 
     bool can_reuse(const llm_graph_params & params) override;
+    bool feedback = false;
     void bind_resident(ggml_backend_sched_t sched, const llama_ubatch & ubatch);
 
     ggml_tensor * tokens = nullptr; // I32 [n_batch]
@@ -926,6 +927,8 @@ struct llm_graph_params {
     llama_model_prefetch * prefetch = nullptr; // the context's llama_model::prefetch_begin state, nullptr = none
     const llama_vocab_subset * vsub = nullptr;
 
+    ggml_tensor * spec_ids = nullptr; // I32 [4] device tokens of a verify batch whose drafts are still on the device
+
     // return true if the "other" params would result in a graph with the same topology as with the current params
     //   having the same topology allows us to reuse the graph in some cases
     bool allow_reuse(const llm_graph_params & other) const {
@@ -963,6 +966,10 @@ struct llm_graph_params {
             return false;
         }
 
+        if ((spec_ids == nullptr) != (other.spec_ids == nullptr)) {
+            return false;
+        }
+
         if (n_outputs != other.n_outputs) {
             return false;
         }
@@ -995,6 +1002,7 @@ struct llm_graph_params {
             cparams.embeddings_nextn        == other.cparams.embeddings_nextn        &&
             cparams.embeddings_nextn_masked == other.cparams.embeddings_nextn_masked &&
             cparams.causal_attn             == other.cparams.causal_attn             &&
+            cparams.head_screen             == other.cparams.head_screen             &&
             cparams.mtp_draft_vocab         == other.cparams.mtp_draft_vocab         &&
             mtp_draft == other.mtp_draft &&
             layer_inp_dev == other.layer_inp_dev &&
@@ -1065,6 +1073,12 @@ public:
     ggml_tensor * t_inp_embd    = nullptr; // [n_embd_inp, n_tokens]
     ggml_tensor * t_logits      = nullptr;
     ggml_tensor * t_logits_candidate_ids = nullptr;
+    llm_graph_result * draft_prev = nullptr;
+    ggml_tensor * draft_id = nullptr;
+    ggml_tensor * draft_input = nullptr;
+    ggml_tensor * draft_state = nullptr;
+    ggml_tensor * t_greedy_ids = nullptr;
+    ggml_tensor * t_greedy_scores = nullptr;
     ggml_tensor * t_embd        = nullptr;
     ggml_tensor * t_embd_pooled = nullptr;
     ggml_tensor * t_h_nextn     = nullptr; // [n_embd, n_outputs] hidden state before final output norm

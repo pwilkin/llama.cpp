@@ -7,6 +7,7 @@
 // The last chunk can be partial: its dead rows get k = q = 0, g = 0 and beta = 0, thus they change nothing.
 
 // Shared heads read the F16 Q and K tiles from prep after the per-head T and P records.
+config.decl @ggml.gdn.packed : %value: index where [range(%value, 0, 1)]
 config.decl @ggml.gdn.share_qk : %value: index where [range(%value, 0, 1)]
 
 // 1: q and k are not normalized yet. prep divides each row by sqrt(sum of squares + eps), as build_gdn_l2_norm does.
@@ -21,6 +22,30 @@ config.decl @ggml.gdn.gather : %value: index where [range(%value, 0, 1)]
 target.decl @ggml_wave32
 
 // 1 / sqrt(sum of squares + eps) of a 128-value row: 16 values in each of 8 adjacent lanes.
+func.def inline @ggml_gdn_load8(%src: buffer, %span: index, %off: index) -> (vector<8xf32>) {
+  %zero = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c7 = index.constant 7 : index
+  %n = index.assume %span [range(%span, 8, 2147483647)] : index
+  %end = index.sub %n, %c7 : index
+  %i = index.assume %off [range(%off, 0, 2147483639)] : index
+  %pos, %ub = index.assume %i, %end [lt(%i, %end)] : index, index
+  %size = index.add %ub, %c7 : index
+  %mode = config.get @ggml.gdn.packed : index
+  %bf = index.cmp ne, %mode, %c0 : index
+  %v = scf.if %bf -> (vector<8xf32>) {
+    %b = buffer.view %src[%zero] : buffer -> view<[%size]xbf16>
+    %h = vector.load %b[%pos] : view<[%size]xbf16> -> vector<8xbf16>
+    %bf32 = vector.extf %h : vector<8xbf16> to vector<8xf32>
+    scf.yield %bf32 : vector<8xf32>
+  } else {
+    %f = buffer.view %src[%zero] : buffer -> view<[%size]xf32>
+    %f32 = vector.load %f[%pos] : view<[%size]xf32> -> vector<8xf32>
+    scf.yield %f32 : vector<8xf32>
+  }
+  func.return %v : vector<8xf32>
+}
+
 func.def inline @ggml_gdn_row_inv(%a: vector<8xf32>, %b: vector<8xf32>, %eps: f32) -> (f32) {
   %zero = scalar.constant 0.0 : f32
   %width = scalar.constant 32 : i32
@@ -131,8 +156,6 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_prep") @ggml_gdn_chunk_pr
     %k2048 = index.constant 2048 : index
     %tp_stride = index.constant 2304 : index
     %k4096 = index.constant 4096 : index
-    %qg_view = buffer.view %qg[%zero] : buffer -> view<[%q_span]xf32>
-    %kg_view = buffer.view %kg[%zero] : buffer -> view<[%k_span]xf32>
     %g_view = buffer.view %gg[%zero] : buffer -> view<[%gb_span]xf32>
     %b_view = buffer.view %beta[%zero] : buffer -> view<[%gb_span]xf32>
     %q_lim8 = index.sub %q_span, %k7 : index
@@ -223,10 +246,10 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_prep") @ggml_gdn_chunk_pr
       %kr1_a = index.assume %kr1_o [range(%kr1_o, 0, 2147483639), lt(%kr1_o, %k_lim8)] : index
       %qr0_a = index.assume %qr0_o [range(%qr0_o, 0, 2147483639), lt(%qr0_o, %q_lim8)] : index
       %qr1_a = index.assume %qr1_o [range(%qr1_o, 0, 2147483639), lt(%qr1_o, %q_lim8)] : index
-      %kr0 = vector.load %kg_view[%kr0_a] : view<[%k_span]xf32> -> vector<8xf32>
-      %kr1 = vector.load %kg_view[%kr1_a] : view<[%k_span]xf32> -> vector<8xf32>
-      %qr0 = vector.load %qg_view[%qr0_a] : view<[%q_span]xf32> -> vector<8xf32>
-      %qr1 = vector.load %qg_view[%qr1_a] : view<[%q_span]xf32> -> vector<8xf32>
+      %kr0 = func.call @ggml_gdn_load8(%kg, %k_span, %kr0_a) : (buffer, index, index) -> (vector<8xf32>)
+      %kr1 = func.call @ggml_gdn_load8(%kg, %k_span, %kr1_a) : (buffer, index, index) -> (vector<8xf32>)
+      %qr0 = func.call @ggml_gdn_load8(%qg, %q_span, %qr0_a) : (buffer, index, index) -> (vector<8xf32>)
+      %qr1 = func.call @ggml_gdn_load8(%qg, %q_span, %qr1_a) : (buffer, index, index) -> (vector<8xf32>)
       %kinv_n = func.call @ggml_gdn_row_inv(%kr0, %kr1, %l2_eps) : (vector<8xf32>, vector<8xf32>, f32) -> (f32)
       %qinv_n = func.call @ggml_gdn_row_inv(%qr0, %qr1, %l2_eps) : (vector<8xf32>, vector<8xf32>, f32) -> (f32)
       %kinv0 = scf.select %use_l2, %kinv_n, %one_f : f32
@@ -2209,9 +2232,6 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
     %k2048 = index.constant 2048 : index
     %tp_stride = index.constant 2304 : index
     %k4096 = index.constant 4096 : index
-    %qg_view = buffer.view %qg[%zero] : buffer -> view<[%q_span]xf32>
-    %kg_view = buffer.view %kg[%zero] : buffer -> view<[%k_span]xf32>
-    %vg_view = buffer.view %vg[%zero] : buffer -> view<[%v_span]xf32>
     %dst_view = buffer.view %dst[%zero] : buffer -> view<[%dst_span]xf32>
     %q_lim8 = index.sub %q_span, %k7 : index
     %k_lim8 = index.sub %k_span, %k7 : index
@@ -2255,7 +2275,11 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
     %nchunks_raw = index.div %nch_a, %k32 : index
     %nchunks = index.assume %nchunks_raw [range(%nchunks_raw, 1, 32768)] : index
     %use_gather = config.get @ggml.gdn.gather : index
-    %is_gather = index.cmp eq, %use_gather, %k1 : index
+    // With shared Q/K, select the state row at runtime. On gfx1151 this avoids 576 bytes of scratch per thread in the direct kernel.
+    // The host passes one row for a direct state. A one-row gather also starts at state_base (zero).
+    %gather_cfg = index.cmp eq, %use_gather, %k1 : index
+    %many_rows = index.cmp ult, %k1, %n_rows : index
+    %is_gather = scf.select %share_qk, %many_rows, %gather_cfg : i1
     %st_base = scf.if %is_gather -> (index) {
       %rows_view = buffer.view %rows[%zero] : buffer -> view<[%rows_span]xi32>
       %row_i32 = view.load %rows_view[%k0] : view<[%rows_span]xi32> -> i32
@@ -2524,22 +2548,22 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
       %p0_kgc0 = index.add %k_hoff, %p0_klc0 : index
       %p0_kr0_o = index.madd %p0_stabs, %k_s2, %p0_kgc0 : index
       %p0_kr0_a = index.assume %p0_kr0_o [range(%p0_kr0_o, 0, 2147483639), lt(%p0_kr0_o, %k_lim8)] : index
-      %p0_kr0_raw = vector.load %kg_view[%p0_kr0_a] : view<[%k_span]xf32> -> vector<8xf32>
+      %p0_kr0_raw = func.call @ggml_gdn_load8(%kg, %k_span, %p0_kr0_a) : (buffer, index, index) -> (vector<8xf32>)
       %p0_qlc0 = index.add %scol, %k0 : index
       %p0_qgc0 = index.add %q_hoff, %p0_qlc0 : index
       %p0_qr0_o = index.madd %p0_stabs, %q_s2, %p0_qgc0 : index
       %p0_qr0_a = index.assume %p0_qr0_o [range(%p0_qr0_o, 0, 2147483639), lt(%p0_qr0_o, %q_lim8)] : index
-      %p0_qr0_raw = vector.load %qg_view[%p0_qr0_a] : view<[%q_span]xf32> -> vector<8xf32>
+      %p0_qr0_raw = func.call @ggml_gdn_load8(%qg, %q_span, %p0_qr0_a) : (buffer, index, index) -> (vector<8xf32>)
       %p0_klc1 = index.add %scol, %k8 : index
       %p0_kgc1 = index.add %k_hoff, %p0_klc1 : index
       %p0_kr1_o = index.madd %p0_stabs, %k_s2, %p0_kgc1 : index
       %p0_kr1_a = index.assume %p0_kr1_o [range(%p0_kr1_o, 0, 2147483639), lt(%p0_kr1_o, %k_lim8)] : index
-      %p0_kr1_raw = vector.load %kg_view[%p0_kr1_a] : view<[%k_span]xf32> -> vector<8xf32>
+      %p0_kr1_raw = func.call @ggml_gdn_load8(%kg, %k_span, %p0_kr1_a) : (buffer, index, index) -> (vector<8xf32>)
       %p0_qlc1 = index.add %scol, %k8 : index
       %p0_qgc1 = index.add %q_hoff, %p0_qlc1 : index
       %p0_qr1_o = index.madd %p0_stabs, %q_s2, %p0_qgc1 : index
       %p0_qr1_a = index.assume %p0_qr1_o [range(%p0_qr1_o, 0, 2147483639), lt(%p0_qr1_o, %q_lim8)] : index
-      %p0_qr1_raw = vector.load %qg_view[%p0_qr1_a] : view<[%q_span]xf32> -> vector<8xf32>
+      %p0_qr1_raw = func.call @ggml_gdn_load8(%qg, %q_span, %p0_qr1_a) : (buffer, index, index) -> (vector<8xf32>)
       %p0_kinv_v = vector.splat %p0_kinv0 : vector<8xf32>
       %p0_qinv_v = vector.splat %p0_qinv0 : vector<8xf32>
       %p0_kr0_norm = vector.mulf %p0_kr0_raw, %p0_kinv_v : vector<8xf32>
@@ -2556,12 +2580,12 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
     %p0_vgc0 = index.add %vcol_wg, %p0_vlc0 : index
     %p0_vr0_o = index.madd %p0_stabs, %v_s2, %p0_vgc0 : index
     %p0_vr0_a = index.assume %p0_vr0_o [range(%p0_vr0_o, 0, 2147483639), lt(%p0_vr0_o, %v_lim8)] : index
-    %p0_vr0 = vector.load %vg_view[%p0_vr0_a] : view<[%v_span]xf32> -> vector<8xf32>
+    %p0_vr0 = func.call @ggml_gdn_load8(%vg, %v_span, %p0_vr0_a) : (buffer, index, index) -> (vector<8xf32>)
     %p0_vlc1 = index.add %vlc, %k8 : index
     %p0_vgc1 = index.add %vcol_wg, %p0_vlc1 : index
     %p0_vr1_o = index.madd %p0_stabs, %v_s2, %p0_vgc1 : index
     %p0_vr1_a = index.assume %p0_vr1_o [range(%p0_vr1_o, 0, 2147483639), lt(%p0_vr1_o, %v_lim8)] : index
-    %p0_vr1 = vector.load %vg_view[%p0_vr1_a] : view<[%v_span]xf32> -> vector<8xf32>
+    %p0_vr1 = func.call @ggml_gdn_load8(%vg, %v_span, %p0_vr1_a) : (buffer, index, index) -> (vector<8xf32>)
     %p0_tgt_a = index.add %p0_sbh, %tlin : index
     %p0_tgt = index.assume %p0_tgt_a [lt(%p0_tgt_a, %tp_lim8)] : index
     %p0_tgp_a = index.add %p0_tgt_a, %k1024 : index
@@ -2702,22 +2726,22 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
         %n_kgc0 = index.add %k_hoff, %n_klc0 : index
         %n_kr0_o = index.madd %n_stabs, %k_s2, %n_kgc0 : index
         %n_kr0_a = index.assume %n_kr0_o [range(%n_kr0_o, 0, 2147483639), lt(%n_kr0_o, %k_lim8)] : index
-        %n_kr0_raw = vector.load %kg_view[%n_kr0_a] : view<[%k_span]xf32> -> vector<8xf32>
+        %n_kr0_raw = func.call @ggml_gdn_load8(%kg, %k_span, %n_kr0_a) : (buffer, index, index) -> (vector<8xf32>)
         %n_qlc0 = index.add %scol, %k0 : index
         %n_qgc0 = index.add %q_hoff, %n_qlc0 : index
         %n_qr0_o = index.madd %n_stabs, %q_s2, %n_qgc0 : index
         %n_qr0_a = index.assume %n_qr0_o [range(%n_qr0_o, 0, 2147483639), lt(%n_qr0_o, %q_lim8)] : index
-        %n_qr0_raw = vector.load %qg_view[%n_qr0_a] : view<[%q_span]xf32> -> vector<8xf32>
+        %n_qr0_raw = func.call @ggml_gdn_load8(%qg, %q_span, %n_qr0_a) : (buffer, index, index) -> (vector<8xf32>)
         %n_klc1 = index.add %scol, %k8 : index
         %n_kgc1 = index.add %k_hoff, %n_klc1 : index
         %n_kr1_o = index.madd %n_stabs, %k_s2, %n_kgc1 : index
         %n_kr1_a = index.assume %n_kr1_o [range(%n_kr1_o, 0, 2147483639), lt(%n_kr1_o, %k_lim8)] : index
-        %n_kr1_raw = vector.load %kg_view[%n_kr1_a] : view<[%k_span]xf32> -> vector<8xf32>
+        %n_kr1_raw = func.call @ggml_gdn_load8(%kg, %k_span, %n_kr1_a) : (buffer, index, index) -> (vector<8xf32>)
         %n_qlc1 = index.add %scol, %k8 : index
         %n_qgc1 = index.add %q_hoff, %n_qlc1 : index
         %n_qr1_o = index.madd %n_stabs, %q_s2, %n_qgc1 : index
         %n_qr1_a = index.assume %n_qr1_o [range(%n_qr1_o, 0, 2147483639), lt(%n_qr1_o, %q_lim8)] : index
-        %n_qr1_raw = vector.load %qg_view[%n_qr1_a] : view<[%q_span]xf32> -> vector<8xf32>
+        %n_qr1_raw = func.call @ggml_gdn_load8(%qg, %q_span, %n_qr1_a) : (buffer, index, index) -> (vector<8xf32>)
         %n_kinv_v = vector.splat %n_kinv0 : vector<8xf32>
         %n_qinv_v = vector.splat %n_qinv0 : vector<8xf32>
         %n_kr0_norm = vector.mulf %n_kr0_raw, %n_kinv_v : vector<8xf32>
@@ -2734,12 +2758,12 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
       %n_vgc0 = index.add %vcol_wg, %n_vlc0 : index
       %n_vr0_o = index.madd %n_stabs, %v_s2, %n_vgc0 : index
       %n_vr0_a = index.assume %n_vr0_o [range(%n_vr0_o, 0, 2147483639), lt(%n_vr0_o, %v_lim8)] : index
-      %n_vr0 = vector.load %vg_view[%n_vr0_a] : view<[%v_span]xf32> -> vector<8xf32>
+      %n_vr0 = func.call @ggml_gdn_load8(%vg, %v_span, %n_vr0_a) : (buffer, index, index) -> (vector<8xf32>)
       %n_vlc1 = index.add %vlc, %k8 : index
       %n_vgc1 = index.add %vcol_wg, %n_vlc1 : index
       %n_vr1_o = index.madd %n_stabs, %v_s2, %n_vgc1 : index
       %n_vr1_a = index.assume %n_vr1_o [range(%n_vr1_o, 0, 2147483639), lt(%n_vr1_o, %v_lim8)] : index
-      %n_vr1 = vector.load %vg_view[%n_vr1_a] : view<[%v_span]xf32> -> vector<8xf32>
+      %n_vr1 = func.call @ggml_gdn_load8(%vg, %v_span, %n_vr1_a) : (buffer, index, index) -> (vector<8xf32>)
       %n_tgt_a = index.add %n_sbh, %tlin : index
       %n_tgt = index.assume %n_tgt_a [lt(%n_tgt_a, %tp_lim8)] : index
       %n_tgp_a = index.add %n_tgt_a, %k1024 : index

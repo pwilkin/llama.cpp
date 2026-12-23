@@ -1001,6 +1001,65 @@ func.def inline @ggml_hrx_hc_load4m(%buf: buffer, %span: index, %off: index, %ok
   func.return %r : vector<4xf32>
 }
 
+config.decl @ggml.hc.read_bf : %value: index where [range(%value, 0, 1)]
+config.decl @ggml.hc.write_bf : %value: index where [range(%value, 0, 1)]
+func.def inline @hc_load_residual(%buf: buffer, %span: index, %off: index, %ok: i1) -> (vector<4xf32>) {
+  %c0 = index.constant 0 : index
+  %zero4 = vector.splatf 0.0 : vector<4xf32>
+  %i = scf.select %ok, %off, %c0 : index
+  %bf = config.get @ggml.hc.read_bf : index
+  %packed = index.cmp ne, %bf, %c0 : index
+  %v = scf.if %packed -> (vector<4xf32>) {
+    %zero = index.constant 0 : offset
+    %c3b = index.constant 3 : index
+    %s4 = index.assume %span [range(%span, 4, 2147483647)] : index
+    %end = index.sub %s4, %c3b : index
+    %pos = index.assume %i [range(%i, 0, 2147483640), multiple_of(%i, 4)] : index
+    %ia, %ub = index.assume %pos, %end [lt(%pos, %end)] : index, index
+    %ext = index.add %ub, %c3b : index
+    %view = buffer.view %buf[%zero] : buffer -> view<[%ext]xbf16>
+    %h = vector.load %view[%ia] : view<[%ext]xbf16> -> vector<4xbf16>
+    %x = vector.extf %h : vector<4xbf16> to vector<4xf32>
+    scf.yield %x : vector<4xf32>
+  } else {
+    %x = func.call @ggml_hrx_hc_load4(%buf, %span, %i, %c0) : (buffer, index, index, index) -> (vector<4xf32>)
+    scf.yield %x : vector<4xf32>
+  }
+  %r = scf.select %ok, %v, %zero4 : vector<4xf32>
+  func.return %r : vector<4xf32>
+}
+
+
+func.def inline @hc_round_residual(%v: vector<4xf32>) -> (vector<4xf32>) {
+  %c0 = index.constant 0 : index
+  %bf = config.get @ggml.hc.write_bf : index
+  %packed = index.cmp ne, %bf, %c0 : index
+  %h = vector.fptrunc %v : vector<4xf32> to vector<4xbf16>
+  %x = vector.extf %h : vector<4xbf16> to vector<4xf32>
+  %y = scf.select %packed, %x, %v : vector<4xf32>
+  func.return %y : vector<4xf32>
+}
+
+func.def inline @hc_store_residual(%buf: buffer, %span: index, %off: index, %v: vector<4xf32>, %c0: index) {
+  %bf = config.get @ggml.hc.write_bf : index
+  %packed = index.cmp ne, %bf, %c0 : index
+  scf.if %packed {
+    %zero = index.constant 0 : offset
+    %c3b = index.constant 3 : index
+    %s4 = index.assume %span [range(%span, 4, 2147483647)] : index
+    %end = index.sub %s4, %c3b : index
+    %pos = index.assume %off [range(%off, 0, 2147483640), multiple_of(%off, 4)] : index
+    %ia, %ub = index.assume %pos, %end [lt(%pos, %end)] : index, index
+    %ext = index.add %ub, %c3b : index
+    %view = buffer.view %buf[%zero] : buffer -> view<[%ext]xbf16>
+    %h = vector.fptrunc %v : vector<4xf32> to vector<4xbf16>
+    vector.store %h, %view[%ia] : vector<4xbf16>, view<[%ext]xbf16>
+  } else {
+    func.call @ggml_hrx_hc_store4(%buf, %span, %off, %v, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+  }
+  func.return
+}
+
 func.def inline @ggml_hrx_hc_sq(%acc: f32, %v: vector<4xf32>) -> (f32) {
   %sq = vector.mulf %v, %v : vector<4xf32>
   %r = vector.reduce<addf> %sq, %acc : vector<4xf32>, f32
@@ -1146,43 +1205,51 @@ kernel.def target(@ggml_wave64) export("ggml_dsv4_hc_post_inv_rms_expert8") @ggm
   %ro0 = index.add %r_off, %col0 : index
   %ldx0 = index.assume %col0 [range(%col0, 0, 2044), multiple_of(%col0, 4)] : index
   %x0 = vector.load %bv[%ldx0] : view<2048xf32> -> vector<4xf32>
-  %r0 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro0, %ok0) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r0 = func.call @hc_load_residual(%res, %r_span_in, %ro0, %ok0) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro1 = index.add %r_off, %col1 : index
   %ldx1 = index.assume %col1 [range(%col1, 0, 2044), multiple_of(%col1, 4)] : index
   %x1 = vector.load %bv[%ldx1] : view<2048xf32> -> vector<4xf32>
-  %r1 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro1, %ok1) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r1 = func.call @hc_load_residual(%res, %r_span_in, %ro1, %ok1) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro2 = index.add %r_off, %col2 : index
   %ldx2 = index.assume %col2 [range(%col2, 0, 2044), multiple_of(%col2, 4)] : index
   %x2 = vector.load %bv[%ldx2] : view<2048xf32> -> vector<4xf32>
-  %r2 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro2, %ok2) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r2 = func.call @hc_load_residual(%res, %r_span_in, %ro2, %ok2) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro3 = index.add %r_off, %col3 : index
   %ldx3 = index.assume %col3 [range(%col3, 0, 2044), multiple_of(%col3, 4)] : index
   %x3 = vector.load %bv[%ldx3] : view<2048xf32> -> vector<4xf32>
-  %r3 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro3, %ok3) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r3 = func.call @hc_load_residual(%res, %r_span_in, %ro3, %ok3) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro4 = index.add %r_off, %col4 : index
   %ldx4 = index.assume %col4 [range(%col4, 0, 2044), multiple_of(%col4, 4)] : index
   %x4 = vector.load %bv[%ldx4] : view<2048xf32> -> vector<4xf32>
-  %r4 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro4, %ok4) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r4 = func.call @hc_load_residual(%res, %r_span_in, %ro4, %ok4) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro5 = index.add %r_off, %col5 : index
   %ldx5 = index.assume %col5 [range(%col5, 0, 2044), multiple_of(%col5, 4)] : index
   %x5 = vector.load %bv[%ldx5] : view<2048xf32> -> vector<4xf32>
-  %r5 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro5, %ok5) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r5 = func.call @hc_load_residual(%res, %r_span_in, %ro5, %ok5) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro6 = index.add %r_off, %col6 : index
   %ldx6 = index.assume %col6 [range(%col6, 0, 2044), multiple_of(%col6, 4)] : index
   %x6 = vector.load %bv[%ldx6] : view<2048xf32> -> vector<4xf32>
-  %r6 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro6, %ok6) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %r6 = func.call @hc_load_residual(%res, %r_span_in, %ro6, %ok6) : (buffer, index, index, i1) -> (vector<4xf32>)
   %ro7 = index.add %r_off, %col7 : index
   %ldx7 = index.assume %col7 [range(%col7, 0, 2044), multiple_of(%col7, 4)] : index
   %x7 = vector.load %bv[%ldx7] : view<2048xf32> -> vector<4xf32>
-  %r7 = func.call @ggml_hrx_hc_load4m(%res, %r_span_in, %ro7, %ok7) : (buffer, index, index, i1) -> (vector<4xf32>)
-  %y0 = vector.fmaf %x0, %pw4, %r0 : vector<4xf32>
-  %y1 = vector.fmaf %x1, %pw4, %r1 : vector<4xf32>
-  %y2 = vector.fmaf %x2, %pw4, %r2 : vector<4xf32>
-  %y3 = vector.fmaf %x3, %pw4, %r3 : vector<4xf32>
-  %y4 = vector.fmaf %x4, %pw4, %r4 : vector<4xf32>
-  %y5 = vector.fmaf %x5, %pw4, %r5 : vector<4xf32>
-  %y6 = vector.fmaf %x6, %pw4, %r6 : vector<4xf32>
-  %y7 = vector.fmaf %x7, %pw4, %r7 : vector<4xf32>
+  %r7 = func.call @hc_load_residual(%res, %r_span_in, %ro7, %ok7) : (buffer, index, index, i1) -> (vector<4xf32>)
+  %raw_y0 = vector.fmaf %x0, %pw4, %r0 : vector<4xf32>
+  %y0 = func.call @hc_round_residual(%raw_y0) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y1 = vector.fmaf %x1, %pw4, %r1 : vector<4xf32>
+  %y1 = func.call @hc_round_residual(%raw_y1) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y2 = vector.fmaf %x2, %pw4, %r2 : vector<4xf32>
+  %y2 = func.call @hc_round_residual(%raw_y2) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y3 = vector.fmaf %x3, %pw4, %r3 : vector<4xf32>
+  %y3 = func.call @hc_round_residual(%raw_y3) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y4 = vector.fmaf %x4, %pw4, %r4 : vector<4xf32>
+  %y4 = func.call @hc_round_residual(%raw_y4) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y5 = vector.fmaf %x5, %pw4, %r5 : vector<4xf32>
+  %y5 = func.call @hc_round_residual(%raw_y5) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y6 = vector.fmaf %x6, %pw4, %r6 : vector<4xf32>
+  %y6 = func.call @hc_round_residual(%raw_y6) : (vector<4xf32>) -> (vector<4xf32>)
+  %raw_y7 = vector.fmaf %x7, %pw4, %r7 : vector<4xf32>
+  %y7 = func.call @hc_round_residual(%raw_y7) : (vector<4xf32>) -> (vector<4xf32>)
   %q0 = func.call @ggml_hrx_hc_sq(%zero_f, %y0) : (f32, vector<4xf32>) -> (f32)
   %q1 = func.call @ggml_hrx_hc_sq(%q0, %y1) : (f32, vector<4xf32>) -> (f32)
   %q2 = func.call @ggml_hrx_hc_sq(%q1, %y2) : (f32, vector<4xf32>) -> (f32)
@@ -1208,35 +1275,35 @@ kernel.def target(@ggml_wave64) export("ggml_dsv4_hc_post_inv_rms_expert8") @ggm
   }
   scf.if %ok0 {
     %do0 = index.add %d_off, %col0 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do0, %y0, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do0, %y0, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok1 {
     %do1 = index.add %d_off, %col1 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do1, %y1, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do1, %y1, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok2 {
     %do2 = index.add %d_off, %col2 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do2, %y2, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do2, %y2, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok3 {
     %do3 = index.add %d_off, %col3 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do3, %y3, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do3, %y3, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok4 {
     %do4 = index.add %d_off, %col4 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do4, %y4, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do4, %y4, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok5 {
     %do5 = index.add %d_off, %col5 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do5, %y5, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do5, %y5, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok6 {
     %do6 = index.add %d_off, %col6 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do6, %y6, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do6, %y6, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   scf.if %ok7 {
     %do7 = index.add %d_off, %col7 : index
-    func.call @ggml_hrx_hc_store4(%dst, %d_span_in, %do7, %y7, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+    func.call @hc_store_residual(%dst, %d_span_in, %do7, %y7, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
   }
   kernel.return
 }

@@ -36,9 +36,11 @@ static bool ggml_hrx_top_k_dispatch(ggml_backend_hrx_context * ctx, bool in_pair
     desc.file   = "sort/top_k_f32.loom";
     desc.symbol = "ggml_top_k_f32";
     static const char * weight4 = std::getenv("GGML_HRX_QSA_TOP_K_WEIGHT4");
+    static const char * decode = std::getenv("GGML_HRX_QSA_TOP_K_DECODE");
+    const bool narrow = rows >= 1 && rows <= 4 && decode && std::strcmp(decode, "1") == 0;
     if (weight4 && std::strcmp(weight4, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
         !in_pairs && !out_pairs && !lds && wg == 1024 && chunks == 1 && chunk == ne0 && k == 2051 &&
-        ne0 >= 8192 && ne0 <= 65536 && ne0 % 256 == 0 && rows >= 128 && rows <= 512 &&
+        ne0 >= 8192 && ne0 <= 65536 && ne0 % 256 == 0 && (narrow || (rows >= 128 && rows <= 512)) &&
         ggml_is_matrix(src) && ggml_is_matrix(dst) && ggml_is_contiguous(src) && ggml_is_contiguous(dst) &&
         src_span == rows * ne0 && dst_span == rows * k && !ggml_hrx_overlap(src, dst)) {
         desc.file   = "sort/top_k_f32_weight4.loom";
@@ -165,9 +167,41 @@ ggml_tensor * ggml_hrx_qsa_rank_bitmap(ggml_context * ctx, ggml_tensor * score, 
     return op;
 }
 
+static constexpr int rank_mask_tag = 0x51534d4b;
+
+static void ggml_hrx_rank_mask_cpu(ggml_tensor * dst, int ith, int nth, void *) {
+    const auto * bits = static_cast<const uint32_t *>(dst->src[0]->data);
+    const auto * mask = static_cast<const ggml_fp16_t *>(dst->src[1]->data);
+    auto * out = static_cast<ggml_fp16_t *>(dst->data);
+    for (int64_t i = ith; i < ggml_nelements(dst); i += nth) {
+        const float add = (bits[i/32] & (1u << (i%32))) ? 0.0f : -INFINITY;
+        out[i] = ggml_fp32_to_fp16(add + ggml_fp16_to_fp32(mask[i]));
+    }
+}
+
+ggml_tensor * ggml_hrx_qsa_rank_mask(ggml_context * ctx, ggml_tensor * score, ggml_tensor * map, ggml_tensor * mask) {
+    auto * bits = ggml_hrx_qsa_rank_bitmap(ctx, score, map, mask, false);
+    ggml_tensor * args[] = { bits, mask };
+    auto * op = ggml_custom_4d(ctx, GGML_TYPE_F16, mask->ne[0], mask->ne[1], 1, 1, args, 2,
+            ggml_hrx_rank_mask_cpu, GGML_N_TASKS_MAX, nullptr);
+    op->op_params[rank_bitmap_tag_slot] = rank_mask_tag;
+    return op;
+}
+
 bool ggml_hrx_supports_qsa_rank_bitmap(const ggml_hrx_device_context * dev, const ggml_tensor * op) {
-    if (op->op != GGML_OP_CUSTOM || op->op_params[rank_bitmap_tag_slot] != rank_bitmap_tag ||
-        std::strcmp(dev->arch->name, "gfx1151") != 0) {
+    if (op->op != GGML_OP_CUSTOM || std::strcmp(dev->arch->name, "gfx1151") != 0) {
+        return false;
+    }
+    if (op->op_params[rank_bitmap_tag_slot] == rank_mask_tag) {
+        const auto * bits = op->src[0];
+        const auto * mask = op->src[1];
+        return bits && mask && bits->type == GGML_TYPE_I32 && mask->type == GGML_TYPE_F16 && op->type == GGML_TYPE_F16 &&
+               ggml_is_matrix(bits) && ggml_is_matrix(mask) && ggml_are_same_shape(op, mask) &&
+               ggml_is_contiguous(bits) && ggml_is_contiguous(mask) && ggml_is_contiguous(op) &&
+               mask->ne[0] >= 4096 && mask->ne[0] <= 49152 && mask->ne[0] % 256 == 0 &&
+               mask->ne[1] >= 1 && mask->ne[1] <= 4 && bits->ne[0] == mask->ne[0]/32 && bits->ne[1] == mask->ne[1];
+    }
+    if (op->op_params[rank_bitmap_tag_slot] != rank_bitmap_tag) {
         return false;
     }
     const auto * score = op->src[0];
@@ -179,7 +213,7 @@ bool ggml_hrx_supports_qsa_rank_bitmap(const ggml_hrx_device_context * dev, cons
            mask->type == GGML_TYPE_F16 && op->type == GGML_TYPE_I32 && ggml_is_vector(map) &&
            ggml_is_matrix(score) && ggml_is_matrix(mask) && ggml_is_matrix(op) &&
            ggml_is_contiguous(score) && ggml_is_contiguous(map) && ggml_is_contiguous(mask) && ggml_is_contiguous(op) &&
-           score->ne[0] >= 1 && score->ne[0] <= 16384 && score->ne[1] >= 128 && score->ne[1] <= 512 &&
+           score->ne[0] >= 1 && score->ne[0] <= 16384 && (score->ne[1] >= 128 || (score->ne[1] >= 1 && score->ne[1] <= 4)) && score->ne[1] <= 512 &&
            map->ne[0] >= 4096 && map->ne[0] <= 49152 && map->ne[0] % 256 == 0 &&
            mask->ne[0] == map->ne[0] && mask->ne[1] == score->ne[1] &&
            op->ne[0] == map->ne[0]/32 && op->ne[1] == score->ne[1];
@@ -188,6 +222,13 @@ bool ggml_hrx_supports_qsa_rank_bitmap(const ggml_hrx_device_context * dev, cons
 bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
     if (!ggml_hrx_supports_qsa_rank_bitmap(ctx->device, node)) {
         return false;
+    }
+    if (node->op_params[rank_bitmap_tag_slot] == rank_mask_tag) {
+        ggml_hrx_kernel_desc desc;
+        desc.file = "sort/qsa_rank_bitmap.loom";
+        desc.symbol = "ggml_qsa_bitmap_mask";
+        const int64_t n = ggml_nelements(node);
+        return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { n/256 }, { n }, { node->src[0], node->src[1], node });
     }
     const auto * score = node->src[0];
     const auto * map = node->src[1];
@@ -199,15 +240,25 @@ bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tens
     desc.file = "sort/qsa_rank_bitmap.loom";
     desc.symbol = "ggml_qsa_rank_bitmap";
     static const char * sample = std::getenv("GGML_HRX_QSA_RANK_SAMPLE");
+    // On gfx1151, 512 rows at 32768 cells took 159 us vs 433 us with map and mask reads.
+    static const char * mode = std::getenv("GGML_HRX_QSA_RANK_PREFIX");
+    const int64_t first = node->op_params[GGML_HRX_QSA_RANK_FIRST];
+    const int64_t end = node->op_params[GGML_HRX_QSA_RANK_END];
+    const bool linear = mode && std::strcmp(mode, "1") == 0 && node->op_params[rank_bitmap_visible_slot] &&
+            bias && score->ne[1] >= 128 && cells >= 8192 && score->ne[0]*4 == cells &&
+            first > 0 && first + score->ne[1] - 1 <= end && end <= cells;
+    // On gfx1151 at 33024 cells, one decode row took 14 us with 1024 threads vs 20 us with 512 and sampling.
+    static const char * wide = std::getenv("GGML_HRX_QSA_RANK_WIDE");
+    const bool decode = score->ne[1] <= 4 && cells >= 8192 && wide && std::strcmp(wide, "1") == 0;
     desc.config = {
         { "ggml.qsa_rank.bias", bias ? "1" : "0" },
         { "ggml.qsa_rank.groups", std::to_string(cap) },
-        { "ggml.qsa_rank.wg", cells <= 16384 ? "256" : "512" },
-        { "ggml.qsa_rank.visible", node->op_params[rank_bitmap_visible_slot] ? "1" : "0" },
-        { "ggml.qsa_rank.sample", cells >= 8192 && sample && std::strcmp(sample, "1") == 0 ? "1" : "0" },
+        { "ggml.qsa_rank.wg", decode ? "1024" : cells <= 16384 ? "256" : "512" },
+        { "ggml.qsa_rank.visible", linear ? "2" : node->op_params[rank_bitmap_visible_slot] ? "1" : "0" },
+        { "ggml.qsa_rank.sample", !decode && cells >= 8192 && sample && std::strcmp(sample, "1") == 0 ? "1" : "0" },
     };
     return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { score->ne[1] },
-        { cells, score->ne[0], ggml_nelements(score), ggml_nelements(mask), ggml_nelements(node) },
+        { cells, score->ne[0], ggml_nelements(score), ggml_nelements(mask), ggml_nelements(node), linear ? first : 0, linear ? end/4 : 0 },
         { score, map, mask, bias ? bias : score, node });
 }
 
@@ -240,7 +291,44 @@ ggml_tensor * ggml_hrx_qsa_visibility(ggml_context * ctx, int32_t begin, int64_t
     return op;
 }
 
+static constexpr int decode_tag = 0x51534456;
+
+static void decode_visibility_cpu(ggml_tensor * dst, int ith, int nth, void *) {
+    const int64_t begin = *(const int32_t *) dst->src[0]->data;
+    const int64_t full = (begin + dst->op_params[rank_bitmap_visible_slot])/4;
+    for (int64_t q = ith; q < dst->ne[1]; q += nth) {
+        const int64_t limit = begin + q + 1;
+        for (int64_t x = 0; x < dst->ne[0]; ++x) {
+            const int64_t i = x + q*dst->ne[0];
+            if (dst->type == GGML_TYPE_F16) {
+                static_cast<ggml_fp16_t *>(dst->data)[i] = ggml_fp32_to_fp16(x < limit ? 0.0f : -INFINITY);
+            } else if (dst->type == GGML_TYPE_F32) {
+                static_cast<float *>(dst->data)[i] = x > full ? -INFINITY : x < limit/4 ? 0.0f : 1e9f;
+            } else {
+                static_cast<int32_t *>(dst->data)[i] = int32_t(std::min(x/4, full));
+            }
+        }
+    }
+}
+
+ggml_tensor * ggml_hrx_decode_visibility(ggml_context * ctx, ggml_tensor * start, int64_t cells, int64_t queries, ggml_type type) {
+    auto * op = ggml_custom_4d(ctx, type, type == GGML_TYPE_F32 ? cells/4 : cells, type == GGML_TYPE_I32 ? 1 : queries,
+            1, 1, &start, 1, decode_visibility_cpu, GGML_N_TASKS_MAX, nullptr);
+    op->op_params[rank_bitmap_tag_slot] = decode_tag;
+    op->op_params[rank_bitmap_visible_slot] = int32_t(queries);
+    return op;
+}
+
 bool ggml_hrx_supports_qsa_visibility(const ggml_hrx_device_context * dev, const ggml_tensor * op) {
+    if (op->op == GGML_OP_CUSTOM && op->op_params[rank_bitmap_tag_slot] == decode_tag) {
+        const int q = op->op_params[rank_bitmap_visible_slot];
+        const int64_t cells = op->ne[0]*(op->type == GGML_TYPE_F32 ? 4 : 1);
+        return std::strcmp(dev->arch->name, "gfx1151") == 0 && q >= 1 && q <= 4 &&
+               (op->type == GGML_TYPE_F16 || op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_I32) &&
+               op->ne[1] == (op->type == GGML_TYPE_I32 ? 1 : q) && ggml_is_matrix(op) && ggml_is_contiguous(op) &&
+               cells >= 8192 && cells <= 49152 && cells % 256 == 0 && op->src[0] &&
+               op->src[0]->type == GGML_TYPE_I32 && ggml_nelements(op->src[0]) == 1;
+    }
     const int32_t begin = op->op_params[rank_bitmap_visible_slot];
     const bool bias = op->type == GGML_TYPE_F32;
     return op->op == GGML_OP_CUSTOM && op->op_params[rank_bitmap_tag_slot] == visibility_tag &&
@@ -252,6 +340,13 @@ bool ggml_hrx_supports_qsa_visibility(const ggml_hrx_device_context * dev, const
 
 bool ggml_hrx_op_qsa_visibility(ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
     ggml_hrx_kernel_desc desc;
+    if (node->op_params[rank_bitmap_tag_slot] == decode_tag) {
+        desc.file = "sort/qsa_decode_visibility.loom";
+        desc.symbol = "ggml_decode_visibility";
+        const int kind = node->type == GGML_TYPE_F16 ? 0 : node->type == GGML_TYPE_F32 ? 1 : 2;
+        return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { node->ne[0]/64, node->ne[1] },
+                { node->ne[0], node->op_params[rank_bitmap_visible_slot], kind }, { node->src[0], node });
+    }
     desc.file = "sort/qsa_visibility.loom";
     desc.symbol = "ggml_qsa_visibility";
     return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { node->ne[0]/64, node->ne[1] },

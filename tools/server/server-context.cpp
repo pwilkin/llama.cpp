@@ -4750,6 +4750,18 @@ private:
                     }
 
                     bool do_checkpoint = params_base.n_ctx_checkpoints > 0;
+                    // Larger HRX prefill calls must keep the 4096-token server's checkpoint positions.
+                    static const bool wide = [] {
+                        const char * mode = std::getenv("GGML_HRX_ATTN_PP_BF16");
+                        const char * index = std::getenv("LLAMA_HRX_QSA_INDEX_CACHE");
+                        return mode && index && std::strcmp(mode, "wide") == 0 && std::strcmp(index, "wide") == 0;
+                    }();
+                    char arch[64];
+                    const bool fixed = wide && do_checkpoint && slots.size() == 1 && n_batch == n_ubatch &&
+                            n_ubatch >= 8192 && n_ubatch <= 16384 && n_ubatch % 4096 == 0 &&
+                            llama_model_meta_val_str(model_tgt, "general.architecture", arch, sizeof(arch)) >= 0 &&
+                            std::strcmp(arch, "qwen4exp") == 0;
+                    const int checkpoint_span = fixed ? 4096 : n_ubatch;
 
                     // make checkpoints only for completion tasks
                     do_checkpoint = do_checkpoint && slot.task->type == SERVER_TASK_TYPE_COMPLETION;
@@ -4877,7 +4889,7 @@ private:
                         //  - 4
                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
                         if (do_checkpoint) {
-                            static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
+                            const int checkpoint_offsets[] = {fixed ? checkpoint_span : 4 + n_ubatch, 4};
 
                             bool should_break = false;
                             for (int offset : checkpoint_offsets) {
@@ -4898,7 +4910,7 @@ private:
 
                     const auto n_tokens_start = slot.prompt.n_tokens() - n_tokens_cur;
 
-                    const bool near_prompt_end = n_prompt_in < slot.prompt.n_tokens() + n_ubatch;
+                    const bool near_prompt_end = n_prompt_in < slot.prompt.n_tokens() + checkpoint_span;
 
                     const bool is_user_start = spans.is_user_start(n_tokens_start);
                     const bool is_last_user_message = n_tokens_start == last_user_pos;
@@ -5055,8 +5067,27 @@ private:
         // yield to the queue, so we can still handle metrics tasks while decoding
         // note: the sync is done here too, so that the wait is also covered by the yield
         int ret = 0;
+        auto decode_type = LLAMA_PROCESS_TYPE_DECODE;
+        static const bool screen = [] {
+            const char * mode = std::getenv("GGML_HRX_HEAD_SCREEN");
+            return mode && std::strcmp(mode, "1") == 0;
+        }();
+        if (screen && has_output && slots.size() == 1 && slots.front().state == SLOT_STATE_GENERATING && slots.front().task &&
+                slots.front().task->type == SERVER_TASK_TYPE_COMPLETION && slots.front().task->need_sampling()) {
+            const auto & s = slots.front().task->params.sampling;
+            static const auto defaults = common_params_sampling{}.samplers;
+            int32_t suppressed = 0;
+            llama_vocab_get_suppress_tokens(vocab, &suppressed);
+            if (s.samplers == defaults && !suppressed && s.temp == 0.0f && s.n_probs == 0 && s.grammar.empty() &&
+                    s.logit_bias.empty() && s.typ_p == 1.0f && s.top_p > 0.0f && s.min_p <= 1.0f && s.top_n_sigma <= 0.0f &&
+                    s.penalty_repeat == 1.0f && s.penalty_present == 0.0f && s.penalty_freq == 0.0f &&
+                    s.dry_multiplier == 0.0f && s.dynatemp_range == 0.0f && s.mirostat == 0 && s.xtc_probability == 0.0f &&
+                    s.reasoning_budget_tokens < 0 && !s.ignore_eos && !s.spec_verify) {
+                decode_type = LLAMA_PROCESS_TYPE_DECODE_GREEDY;
+            }
+        }
         queue_tasks.yield_to_queue([&]() {
-            ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
+            ret = llama_process(ctx_tgt, decode_type, batch.view.get());
             if (ret == 0 && has_output) {
                 llama_synchronize(ctx_tgt);
             }
@@ -5119,6 +5150,22 @@ private:
         //       for now, always re-evaluate for simplicity
         //       ref: https://github.com/ggml-org/llama.cpp/pull/22728#issuecomment-4400925384
         if (spec) {
+            // LLAMA_HRX_SPEC_DEVICE: the target read the drafts on the device; the batch, the slot and the KV cells
+            // held placeholders until now
+            for (auto & slot : slots) {
+                llama_tokens ids;
+                if (slot.spec_i_batch.size() != 4 || !common_speculative_resolve(spec.get(), slot.id, ids)) {
+                    continue;
+                }
+                GGML_ASSERT(ids.size() == 3 && slot.spec_draft.size() == 3);
+                for (size_t k = 0; k < ids.size(); ++k) {
+                    batch.tokens[slot.spec_i_batch[k + 1]].token = ids[k];
+                    slot.spec_draft[k] = ids[k];
+                }
+                llama_hrx_set_tokens(ctx_tgt, slot.id, batch.tokens[slot.spec_i_batch[1]].pos[0], ids.data(), (int32_t) ids.size());
+                batch.render(off, batch.view.size());
+            }
+
             bool ok = true;
             queue_tasks.yield_to_queue([&]() {
                 ok = common_speculative_process(spec.get(), batch.view);

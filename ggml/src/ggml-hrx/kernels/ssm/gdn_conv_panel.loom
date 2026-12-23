@@ -20,6 +20,7 @@ func.def inline @ggml_hrx_gdn_panel_silu(%w0: f32, %w1: f32, %w2: f32, %w3: f32,
   func.return %y : f32
 }
 
+config.decl @ggml.gdn.packed : %value: index where [range(%value, 0, 1)]
 config.decl @ggml.gdn.scan_rows : %v: index where [range(%v, 0, 1)]
 
 func.def inline @ggml_hrx_gdn_panel_store(%out: buffer, %nt: index, %ch: index, %t: index, %y: f32) {
@@ -33,8 +34,25 @@ func.def inline @ggml_hrx_gdn_panel_store(%out: buffer, %nt: index, %ch: index, 
   scf.if %scan {
     %head = index.div %col, %c128 : index
     %lane = index.rem %col, %c128 : index
-    %v = buffer.view %out[%zero] : buffer -> view<64x[%nt]x128xf32>
-    view.store %y, %v[%head, %row, %lane] : f32, view<64x[%nt]x128xf32>
+    %packed = config.get @ggml.gdn.packed : index
+    %use_bf = index.cmp eq, %packed, %c1 : index
+    scf.if %use_bf {
+      // Q, K and V start at BF16 rows 0, 32 and 64 in units of one head.
+      %c0 = index.constant 0 : index
+      %c16 = index.constant 16 : index
+      %c32 = index.constant 32 : index
+      %q = index.cmp ult, %head, %c16 : index
+      %qk = index.cmp ult, %head, %c32 : index
+      %gap = scf.select %q, %c0, %c16 : index
+      %extra = scf.select %qk, %gap, %c32 : index
+      %h = index.add %head, %extra : index
+      %b = scalar.fptrunc %y : f32 to bf16
+      %dst = buffer.view %out[%zero] : buffer -> view<128x[%nt]x128xbf16>
+      view.store %b, %dst[%h, %row, %lane] : bf16, view<128x[%nt]x128xbf16>
+    } else {
+      %v = buffer.view %out[%zero] : buffer -> view<64x[%nt]x128xf32>
+      view.store %y, %v[%head, %row, %lane] : f32, view<64x[%nt]x128xf32>
+    }
   } else {
     %v = buffer.view %out[%zero] : buffer -> view<[%nt]x8192xf32>
     view.store %y, %v[%row, %col] : f32, view<[%nt]x8192xf32>
@@ -218,7 +236,7 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_conv_panel_q8_r256") @ggml_gdn_
   %tiles = index.div %n_tokens, %c128 : index
   kernel.launch.config workgroups(%c32, %tiles, %c1) workgroup_size(%c512, %c1, %c1) : index
 } launch(%n_tokens_in: index, %w_s1_in: index, %w_span_in: index, %x_s1_in: index, %x_span_in: index, %weight: buffer, %input: buffer, %taps: buffer, %raw: buffer, %out: buffer) {
-  %n_cols_in = index.assume %n_tokens_in [range(%n_tokens_in, 2048, 32768), multiple_of(%n_tokens_in, 256)] : index
+  %n_cols_in = index.assume %n_tokens_in [range(%n_tokens_in, 256, 32768), multiple_of(%n_tokens_in, 256)] : index
   %k_size_in = index.constant 2048 : index
   %n_rows_in = index.constant 8192 : index
   %c0 = index.constant 0 : index
@@ -244,7 +262,7 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_conv_panel_q8_r256_tail") @ggml
   %tiles = index.div %padded, %c128 : index
   kernel.launch.config workgroups(%c32, %tiles, %c1) workgroup_size(%c512, %c1, %c1) : index
 } launch(%n_tokens_in: index, %w_s1_in: index, %w_span_in: index, %x_s1_in: index, %x_span_in: index, %weight: buffer, %input: buffer, %taps: buffer, %raw: buffer, %out: buffer) {
-  %n_cols_in = index.assume %n_tokens_in [range(%n_tokens_in, 2048, 32768)] : index
+  %n_cols_in = index.assume %n_tokens_in [range(%n_tokens_in, 256, 32768)] : index
   %k_size_in = index.constant 2048 : index
   %n_rows_in = index.constant 8192 : index
   %c0 = index.constant 0 : index

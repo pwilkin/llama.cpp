@@ -275,3 +275,91 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_vec_group") @ggml_mul_mat_v
   }
   kernel.return
 }
+
+// Each workgroup owns eight complete rows. Sum the eight 256-element blocks in the same order as the staged kernel.
+kernel.def target(@ggml_wave32) export("ggml_mul_mat_vec_group_q8_rows") @ggml_mul_mat_vec_group_q8_rows(%n_wg: index) {
+  %one = index.constant 1 : index
+  %wg_size = index.constant 128 : index
+  kernel.launch.config workgroups(%n_wg, %one, %one) workgroup_size(%wg_size, %one, %one) : index
+} launch(%k_size_in: index, %n_cols_in: index, %x_s1_in: index, %x_span_in: index, %n_pass_in: index, %s1: index, %s2: index, %s3: index, %s4: index, %s5: index, %rows0: index, %rows1: index, %rows2: index, %rows3: index, %rows4: index, %rows5: index, %w_s1_0: index, %w_s1_1: index, %w_s1_2: index, %w_s1_3: index, %w_s1_4: index, %w_s1_5: index, %w_span0: index, %w_span1: index, %w_span2: index, %w_span3: index, %w_span4: index, %w_span5: index, %d_s1_0: index, %d_s1_1: index, %d_s1_2: index, %d_s1_3: index, %d_s1_4: index, %d_s1_5: index, %d_span0: index, %d_span1: index, %d_span2: index, %d_span3: index, %d_span4: index, %d_span5: index, %input: buffer, %w0: buffer, %w1: buffer, %w2: buffer, %w3: buffer, %w4: buffer, %w5: buffer, %o0: buffer, %o1: buffer, %o2: buffer, %o3: buffer, %o4: buffer, %o5: buffer) {
+  %c0 = index.constant 0 : index
+  %wg = kernel.workgroup.id<x> : index
+  %start = func.call @ggml_hrx_mvg_pick(%wg, %s1, %s2, %s3, %s4, %s5, %c0, %s1, %s2, %s3, %s4, %s5) : (index, index, index, index, index, index, index, index, index, index, index, index) -> (index)
+  %w_s1_m = func.call @ggml_hrx_mvg_pick(%wg, %s1, %s2, %s3, %s4, %s5, %w_s1_0, %w_s1_1, %w_s1_2, %w_s1_3, %w_s1_4, %w_s1_5) : (index, index, index, index, index, index, index, index, index, index, index, index) -> (index)
+  %d_s1_m = func.call @ggml_hrx_mvg_pick(%wg, %s1, %s2, %s3, %s4, %s5, %d_s1_0, %d_s1_1, %d_s1_2, %d_s1_3, %d_s1_4, %d_s1_5) : (index, index, index, index, index, index, index, index, index, index, index, index) -> (index)
+  %d_span_m = func.call @ggml_hrx_mvg_pick(%wg, %s1, %s2, %s3, %s4, %s5, %d_span0, %d_span1, %d_span2, %d_span3, %d_span4, %d_span5) : (index, index, index, index, index, index, index, index, index, index, index, index) -> (index)
+  %weight = func.call @ggml_hrx_mvg_pick_buffer(%wg, %s1, %s2, %s3, %s4, %s5, %w0, %w1, %w2, %w3, %w4, %w5) : (index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer) -> (buffer)
+  %dst = func.call @ggml_hrx_mvg_pick_buffer(%wg, %s1, %s2, %s3, %s4, %s5, %o0, %o1, %o2, %o3, %o4, %o5) : (index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer) -> (buffer)
+  %wg_local = index.sub %wg, %start : index
+
+  %w_s1 = index.assume %w_s1_m [range(%w_s1_m, 0, 2147483647)] : index
+  %x_s1 = index.assume %x_s1_in [range(%x_s1_in, 0, 2147483647)] : index
+  %d_s1 = index.assume %d_s1_m [range(%d_s1_m, 0, 2147483647)] : index
+  %d_span = index.assume %d_span_m [range(%d_span_m, 1, 2147483647)] : index
+  %wtype = config.get @ggml.mul_mat.weight_type : index
+  %n_tile = config.get @ggml.mul_mat.vec_cols : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c16 = index.constant 16 : index
+  %zero = scalar.constant 0.0 : f32
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 127)] : index
+  %c8 = index.constant 8 : index
+  %b2 = index.constant 2 : offset
+  %b272 = index.constant 272 : offset
+  %idx = index.div %t, %c16 : index
+  %part = index.rem %t, %c16 : index
+  %base = index.madd %wg_local, %c8, %idx : index
+  %weight_noalias, %input_noalias, %dst_noalias = buffer.assume.noalias %weight, %input, %dst : buffer, buffer, buffer
+  %xo0, %xo1, %xo2, %xo3 = template.apply<@ggml.weight.offsets16>(%wtype, %part) : (index, index) -> (index, index, index, index)
+  %row_offset = index.mul %base, %w_s1 : index
+  %row_byte = index.scale %row_offset, %b2 : index, offset -> offset
+  %use0 = index.cmp ult, %c0, %n_tile : index
+  %xbase0 = index.mul %c0, %x_s1 : index
+  %use1 = index.cmp ult, %c1, %n_tile : index
+  %xbase1 = index.mul %c1, %x_s1 : index
+  %use2 = index.cmp ult, %c2, %n_tile : index
+  %xbase2 = index.mul %c2, %x_s1 : index
+  %use3 = index.cmp ult, %c3, %n_tile : index
+  %xbase3 = index.mul %c3, %x_s1 : index
+  %result0, %result1, %result2, %result3 = scf.for %sb = [%c0 to %c8 step %c1](%acc0 = %zero : f32, %acc1 = %zero : f32, %acc2 = %zero : f32, %acc3 = %zero : f32) -> (f32, f32, f32, f32) pipeline(%c2) {
+    %sb_off = index.scale %sb, %b272 : index, offset -> offset
+    %sb_byte = index.add %row_byte, %sb_off : offset
+    %d00, %d01, %d02, %d03, %q00, %q01, %q02, %q03 = template.apply<@ggml.weight.part16>(%wtype, %weight_noalias, %sb_byte, %part) : (index, buffer, offset, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, index, index, index, index)
+    %x00, %x01, %x02, %x03 = func.call @ggml_hrx_mv_xload(%use0, %input_noalias, %xbase0, %sb, %xo0, %xo1, %xo2, %xo3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+    %v0 = func.call @ggml_hrx_mv_dot16(%use0, %d00, %d01, %d02, %d03, %x00, %x01, %x02, %x03) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+    %sum0 = scalar.addf %acc0, %v0 : f32
+    %x10, %x11, %x12, %x13 = func.call @ggml_hrx_mv_xload(%use1, %input_noalias, %xbase1, %sb, %xo0, %xo1, %xo2, %xo3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+    %v1 = func.call @ggml_hrx_mv_dot16(%use1, %d00, %d01, %d02, %d03, %x10, %x11, %x12, %x13) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+    %sum1 = scalar.addf %acc1, %v1 : f32
+    %x20, %x21, %x22, %x23 = func.call @ggml_hrx_mv_xload(%use2, %input_noalias, %xbase2, %sb, %xo0, %xo1, %xo2, %xo3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+    %v2 = func.call @ggml_hrx_mv_dot16(%use2, %d00, %d01, %d02, %d03, %x20, %x21, %x22, %x23) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+    %sum2 = scalar.addf %acc2, %v2 : f32
+    %x30, %x31, %x32, %x33 = func.call @ggml_hrx_mv_xload(%use3, %input_noalias, %xbase3, %sb, %xo0, %xo1, %xo2, %xo3) : (i1, buffer, index, index, index, index, index, index) -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>)
+    %v3 = func.call @ggml_hrx_mv_dot16(%use3, %d00, %d01, %d02, %d03, %x30, %x31, %x32, %x33) : (i1, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) -> (f32)
+    %sum3 = scalar.addf %acc3, %v3 : f32
+    scf.yield %sum0, %sum1, %sum2, %sum3 : f32, f32, f32, f32
+  }
+  %writer = index.cmp eq, %part, %c0 : index
+  scf.if %writer {
+    scf.if %use0 {
+      %a0 = index.madd %c0, %d_s1, %base : index
+      func.call @ggml_hrx_mm_store(%dst_noalias, %d_span, %a0, %result0) : (buffer, index, index, f32)
+    }
+    scf.if %use1 {
+      %a1 = index.madd %c1, %d_s1, %base : index
+      func.call @ggml_hrx_mm_store(%dst_noalias, %d_span, %a1, %result1) : (buffer, index, index, f32)
+    }
+    scf.if %use2 {
+      %a2 = index.madd %c2, %d_s1, %base : index
+      func.call @ggml_hrx_mm_store(%dst_noalias, %d_span, %a2, %result2) : (buffer, index, index, f32)
+    }
+    scf.if %use3 {
+      %a3 = index.madd %c3, %d_s1, %base : index
+      func.call @ggml_hrx_mm_store(%dst_noalias, %d_span, %a3, %result3) : (buffer, index, index, f32)
+    }
+  }
+  kernel.return
+}

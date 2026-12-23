@@ -1,0 +1,363 @@
+// Each eight-lane group updates one value column. Keep the 16-element dots and reduction order of ggml_hrx_gdn_step.
+// A gathered state can alias any slot. All four lanes read their inputs before they exchange store data.
+config.decl @ggml.gdn.cache : %value: index where [range(%value, 0, 1)]
+config.decl @ggml.gdn.gather : %value: index where [range(%value, 0, 1)]
+config.decl @ggml.gdn.rows : %value: index where [range(%value, 1, 4)]
+config.decl @ggml.gdn.compact : %value: index where [range(%value, 0, 3)]
+target.decl @ggml_wave32
+
+kernel.def target(@ggml_wave32) export("ggml_gdn_decode") @ggml_gdn_decode(%n_heads: index, %n_seqs: index) {
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c128 = index.constant 128 : index
+  kernel.launch.config workgroups(%c8, %n_heads, %n_seqs) workgroup_size(%c128, %c1, %c1) : index
+} launch(%n_tokens_in: index, %n_heads_in: index, %n_kheads_in: index, %n_slots_in: index, %q_s1_in: index, %q_s2_in: index, %q_s3_in: index, %q_span_in: index, %k_s1_in: index, %k_s2_in: index, %k_s3_in: index, %k_span_in: index, %v_s1_in: index, %v_s2_in: index, %v_s3_in: index, %v_span_in: index, %gb_span_in: index, %state_span_in: index, %attn_elems_in: index, %snap_elems_in: index, %dst_span_in: index, %cache_s1_in: index, %cache_s2_in: index, %cache_span_in: index, %n_rows_in: index, %rows_span_in: index, %q: buffer, %k: buffer, %v: buffer, %g: buffer, %beta: buffer, %state: buffer, %dst: buffer, %cache: buffer, %rows: buffer) {
+  // supports_gated_delta_net checks these ranges. The strides and the spans are multiples of 4.
+  %n_heads = index.assume %n_heads_in [range(%n_heads_in, 1, 65535)] : index
+  %n_kheads = index.assume %n_kheads_in [range(%n_kheads_in, 1, 65535)] : index
+  %q_s1 = index.assume %q_s1_in [range(%q_s1_in, 0, 2147483647), multiple_of(%q_s1_in, 4)] : index
+  %q_s2 = index.assume %q_s2_in [range(%q_s2_in, 0, 2147483647), multiple_of(%q_s2_in, 4)] : index
+  %q_span = index.assume %q_span_in [range(%q_span_in, 16, 2147483647), multiple_of(%q_span_in, 4)] : index
+  %k_s1 = index.assume %k_s1_in [range(%k_s1_in, 0, 2147483647), multiple_of(%k_s1_in, 4)] : index
+  %k_s2 = index.assume %k_s2_in [range(%k_s2_in, 0, 2147483647), multiple_of(%k_s2_in, 4)] : index
+  %k_span = index.assume %k_span_in [range(%k_span_in, 16, 2147483647), multiple_of(%k_span_in, 4)] : index
+  %v_s1 = index.assume %v_s1_in [range(%v_s1_in, 0, 2147483647), multiple_of(%v_s1_in, 4)] : index
+  %v_s2 = index.assume %v_s2_in [range(%v_s2_in, 0, 2147483647), multiple_of(%v_s2_in, 4)] : index
+  %v_span = index.assume %v_span_in [range(%v_span_in, 4, 2147483647), multiple_of(%v_span_in, 4)] : index
+  %gb_span = index.assume %gb_span_in [range(%gb_span_in, 1, 2147483647)] : index
+  %state_span = index.assume %state_span_in [range(%state_span_in, 16384, 2147483647), multiple_of(%state_span_in, 16384)] : index
+  %attn_elems = index.assume %attn_elems_in [range(%attn_elems_in, 1, 2147483647), multiple_of(%attn_elems_in, 4)] : index
+  %snap_elems = index.assume %snap_elems_in [range(%snap_elems_in, 1, 2147483647), multiple_of(%snap_elems_in, 4)] : index
+  %dst_span = index.assume %dst_span_in [range(%dst_span_in, 16384, 2147483647), multiple_of(%dst_span_in, 4)] : index
+  %cache_s2 = index.assume %cache_s2_in [range(%cache_s2_in, 0, 2147483647), multiple_of(%cache_s2_in, 4)] : index
+  %cache_span = index.assume %cache_span_in [range(%cache_span_in, 16384, 2147483647), multiple_of(%cache_span_in, 4)] : index
+  %n_rows = index.assume %n_rows_in [range(%n_rows_in, 1, 2147483647)] : index
+  %rows_span = index.assume %rows_span_in [range(%rows_span_in, 1, 2147483647)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
+  %c128 = index.constant 128 : index
+  %zero = index.constant 0 : offset
+  %f0 = scalar.constant 0.0 : f32
+  %scale = scalar.constant 0.08838834764831845 : f32
+  %n = config.get @ggml.gdn.rows : index
+  %last = index.sub %n, %c1 : index
+  %head = kernel.workgroup.id<y> : index
+  %tile = kernel.workgroup.id<x> : index
+  %thread = kernel.workitem.id<x> : index
+  %r = index.rem %thread, %c8 : index
+  %i = index.mul %r, %c16 : index
+  %j0 = index.div %thread, %c8 : index
+  %j = index.madd %tile, %c16, %j0 : index
+  %write = index.cmp eq, %r, %c0 : index
+  %kh = index.rem %head, %n_kheads : index
+  %qi = index.madd %kh, %q_s1, %i : index
+  %ki = index.madd %kh, %k_s1, %i : index
+  %vi = index.madd %head, %v_s1, %j : index
+  %ql = index.sub %q_span, %c15 : index
+  %kl = index.sub %k_span, %c15 : index
+  %sl = index.sub %state_span, %c15 : index
+  %q_view = buffer.view %q[%zero] : buffer -> view<[%q_span]xf32>
+  %k_view = buffer.view %k[%zero] : buffer -> view<[%k_span]xf32>
+  %v_view = buffer.view %v[%zero] : buffer -> view<[%v_span]xf32>
+  %g_view = buffer.view %g[%zero] : buffer -> view<[%gb_span]xf32>
+  %b_view = buffer.view %beta[%zero] : buffer -> view<[%gb_span]xf32>
+  %state_view = buffer.view %state[%zero] : buffer -> view<[%state_span]xf32>
+  %dst_view = buffer.view %dst[%zero] : buffer -> view<[%dst_span]xf32>
+  %cache_view = buffer.view %cache[%zero] : buffer -> view<[%cache_span]xf32>
+  %rows_view = buffer.view %rows[%zero] : buffer -> view<[%rows_span]xi32>
+
+
+  %mode = config.get @ggml.gdn.gather : index
+  %gather = index.cmp eq, %mode, %c1 : index
+  %row = scf.if %gather -> (index) {
+    %rv = view.load %rows_view[%c0] : view<[%rows_span]xi32> -> i32
+    %ri = index.cast %rv : i32 to index
+    %ok = index.cmp ult, %ri, %n_rows : index
+    %rid = scf.select %ok, %ri, %c0 : index
+    scf.yield %rid : index
+  } else {
+    scf.yield %c0 : index
+  }
+  %col = index.madd %head, %c128, %j : index
+  %base = index.madd %col, %c128, %i : index
+  %use_cache = config.get @ggml.gdn.cache : index
+  %external = index.cmp eq, %use_cache, %c1 : index
+  %internal = index.add %base, %attn_elems : index
+  %start = scf.select %external, %base, %internal : index
+  %stride = scf.select %external, %cache_s2, %snap_elems : index
+  %format = config.get @ggml.gdn.compact : index
+  %compact = index.cmp eq, %format, %c1 : index
+  %two_slots = index.constant 2 : index
+  %mode_three = index.constant 3 : index
+  %deferred = index.cmp uge, %format, %two_slots : index
+  %replay_deferred = index.cmp eq, %format, %mode_three : index
+  %zero_row = index.cmp eq, %row, %c0 : index
+  %c3 = index.constant 3 : index
+  %anchor = scf.select %zero_row, %c0, %c3 : index
+  %plain_source = scf.select %compact, %anchor, %row : index
+  %source_row = scf.select %replay_deferred, %c3, %plain_source : index
+  %si = index.madd %source_row, %snap_elems, %base : index
+  %sa = index.assume %si [range(%si, 0, 2147483631), lt(%si, %sl)] : index
+  %quad_width = scalar.constant 4 : i32
+  %flip1 = scalar.constant 1 : i32
+  %flip2 = scalar.constant 2 : i32
+  %qz = scalar.constant 0 : i32
+  %four = index.constant 4 : index
+  %three = index.constant 3 : index
+  %quad = index.rem %r, %four : index
+  %quad_i = index.cast %quad : index to i32
+  %b1 = scalar.andi %quad_i, %flip1 : i32
+  %b2 = scalar.andi %quad_i, %flip2 : i32
+  %high1 = scalar.cmpi ne, %b1, %qz : i32
+  %high2 = scalar.cmpi ne, %b2, %qz : i32
+  %quad_gap = index.mul %quad, %c16 : index
+  %quad_off = index.mul %quad, %four : index
+  %cs4 = index.sub %cache_span, %three : index
+  %raw = vector.load %state_view[%sa] : view<[%state_span]xf32> -> vector<16xf32>
+  %legacy = scf.if %compact -> (vector<16xf32>) {
+    %t2 = index.constant 2 : index
+    %m3 = index.rem %row, %c3 : index
+    %need2 = index.cmp ne, %m3, %c0 : index
+    %need1 = index.cmp eq, %row, %c1 : index
+    %block = index.madd %head, %c8, %tile : index
+    %nw = index.constant 2048 : index
+    %block_lo = index.mul %block, %nw : index
+    %second = scf.if %need2 -> (vector<16xf32>) {
+      %f2lo = index.madd %t2, %snap_elems, %block_lo : index
+      %f2dl = index.add %f2lo, %c128 : index
+      %f2k = index.add %f2lo, %i : index
+      %f2d = index.add %f2dl, %j0 : index
+      %f2f = index.add %f2dl, %c16 : index
+      %f2ka = index.assume %f2k [range(%f2k, 0, 2147483631), lt(%f2k, %sl)] : index
+      %f2da = index.assume %f2d [range(%f2d, 0, 2147483646), lt(%f2d, %state_span)] : index
+      %f2fa = index.assume %f2f [range(%f2f, 0, 2147483646), lt(%f2f, %state_span)] : index
+      %f2kv = vector.load %state_view[%f2ka] : view<[%state_span]xf32> -> vector<16xf32>
+      %f2ds = view.load %state_view[%f2da] : view<[%state_span]xf32> -> f32
+      %f2fs = view.load %state_view[%f2fa] : view<[%state_span]xf32> -> f32
+      %f2dv = vector.splat %f2ds : vector<16xf32>
+      %f2fv = vector.splat %f2fs : vector<16xf32>
+      %f2sd = vector.mulf %raw, %f2fv : vector<16xf32>
+      %f2nn = vector.fmaf %f2kv, %f2dv, %f2sd : vector<16xf32>
+      scf.yield %f2nn : vector<16xf32>
+    } else {
+      scf.yield %raw : vector<16xf32>
+    }
+    %recovered = scf.if %need1 -> (vector<16xf32>) {
+      %f1lo = index.madd %c1, %snap_elems, %block_lo : index
+      %f1dl = index.add %f1lo, %c128 : index
+      %f1k = index.add %f1lo, %i : index
+      %f1d = index.add %f1dl, %j0 : index
+      %f1f = index.add %f1dl, %c16 : index
+      %f1ka = index.assume %f1k [range(%f1k, 0, 2147483631), lt(%f1k, %sl)] : index
+      %f1da = index.assume %f1d [range(%f1d, 0, 2147483646), lt(%f1d, %state_span)] : index
+      %f1fa = index.assume %f1f [range(%f1f, 0, 2147483646), lt(%f1f, %state_span)] : index
+      %f1kv = vector.load %state_view[%f1ka] : view<[%state_span]xf32> -> vector<16xf32>
+      %f1ds = view.load %state_view[%f1da] : view<[%state_span]xf32> -> f32
+      %f1fs = view.load %state_view[%f1fa] : view<[%state_span]xf32> -> f32
+      %f1dv = vector.splat %f1ds : vector<16xf32>
+      %f1fv = vector.splat %f1fs : vector<16xf32>
+      %f1sd = vector.mulf %second, %f1fv : vector<16xf32>
+      %f1nn = vector.fmaf %f1kv, %f1dv, %f1sd : vector<16xf32>
+      scf.yield %f1nn : vector<16xf32>
+    } else {
+      scf.yield %second : vector<16xf32>
+    }
+    kernel.barrier<global> scope(workgroup) ordering(acq_rel)
+    scf.yield %recovered : vector<16xf32>
+  } else {
+    scf.yield %raw : vector<16xf32>
+  }
+  // Slot 3 holds the dense base. Each tile owns 2048 words in slot 0 for seven records and a count.
+  %qid = index.madd %head, %c8, %tile : index
+  %qwidth = index.constant 2048 : index
+  %queue_start = index.mul %qid, %qwidth : index
+  %record_size = index.constant 160 : index
+  %meta_offset = index.constant 1536 : index
+  %meta_idx = index.add %queue_start, %meta_offset : index
+  %count = scf.if %replay_deferred -> (index) {
+    %meta = buffer.view %state[%zero] : buffer -> view<[%state_span]xi32>
+    %mi = index.assume %meta_idx [range(%meta_idx, 0, 2147483646), lt(%meta_idx, %state_span)] : index
+    %val32 = view.load %meta[%mi] : view<[%state_span]xi32> -> i32
+    %val = index.cast %val32 : i32 to index
+    %skip = index.min %val, %four : index
+    %accepted = index.sub %c3, %row : index
+    %total = index.add %skip, %accepted : index
+    scf.yield %total : index
+  } else {
+    scf.yield %c0 : index
+  }
+  %full = index.cmp uge, %count, %four : index
+  %flush = scf.select %replay_deferred, %full, %deferred : i1
+  %advanced = index.add %count, %c1 : index
+  %overflow = index.div %count, %four : index
+  %fits = index.sub %c1, %overflow : index
+  %pre = index.mul %advanced, %fits : index
+  %prefix = scf.select %replay_deferred, %pre, %c0 : index
+  %initial = scf.if %deferred -> (vector<16xf32>) {
+    %folded = scf.for %u = [%c0 to %count step %c1](%acc = %legacy : vector<16xf32>) -> (vector<16xf32>) {
+      %updlo = index.madd %u, %record_size, %queue_start : index
+      %upddl = index.add %updlo, %c128 : index
+      %updk = index.add %updlo, %i : index
+      %updd = index.add %upddl, %j0 : index
+      %updf = index.add %upddl, %c16 : index
+      %updka = index.assume %updk [range(%updk, 0, 2147483631), lt(%updk, %sl)] : index
+      %updda = index.assume %updd [range(%updd, 0, 2147483646), lt(%updd, %state_span)] : index
+      %updfa = index.assume %updf [range(%updf, 0, 2147483646), lt(%updf, %state_span)] : index
+      %updkv = vector.load %state_view[%updka] : view<[%state_span]xf32> -> vector<16xf32>
+      %updds = view.load %state_view[%updda] : view<[%state_span]xf32> -> f32
+      %updfs = view.load %state_view[%updfa] : view<[%state_span]xf32> -> f32
+      // Issue the key and both scalars before waiting for decay.
+      scf.schedule.fence
+      %upddv = vector.splat %updds : vector<16xf32>
+      %updfv = vector.splat %updfs : vector<16xf32>
+      %updsd = vector.mulf %acc, %updfv : vector<16xf32>
+      %updnn = vector.fmaf %updkv, %upddv, %updsd : vector<16xf32>
+      scf.yield %updnn : vector<16xf32>
+    }
+    kernel.barrier<global> scope(workgroup) ordering(acq_rel)
+    %leader = index.cmp eq, %thread, %c0 : index
+    scf.if %leader {
+      %counts = buffer.view %cache[%zero] : buffer -> view<[%cache_span]xi32>
+      %mc = index.assume %meta_idx [range(%meta_idx, 0, 2147483646), lt(%meta_idx, %cache_span)] : index
+      %prefix32 = index.cast %prefix : index to i32
+      view.store %prefix32, %counts[%mc] : i32, view<[%cache_span]xi32>
+    }
+    scf.yield %folded : vector<16xf32>
+  } else {
+    scf.yield %legacy : vector<16xf32>
+  }
+  %divisor = scf.select %compact, %three, %c1 : index
+  %final = scf.for %t = [%c0 to %n step %c1](%prior = %initial : vector<16xf32>) -> (vector<16xf32>) unroll {
+    %qt = index.madd %t, %q_s2, %qi : index
+    %kt = index.madd %t, %k_s2, %ki : index
+    %vt = index.madd %t, %v_s2, %vi : index
+    %gt = index.madd %t, %n_heads, %head : index
+    %qa = index.assume %qt [range(%qt, 0, 2147483631), lt(%qt, %ql)] : index
+    %ka = index.assume %kt [range(%kt, 0, 2147483631), lt(%kt, %kl)] : index
+    %va = index.assume %vt [range(%vt, 0, 2147483646), lt(%vt, %v_span)] : index
+    %ga = index.assume %gt [range(%gt, 0, 2147483646), lt(%gt, %gb_span)] : index
+    %qv = vector.load %q_view[%qa] : view<[%q_span]xf32> -> vector<16xf32>
+    %kv = vector.load %k_view[%ka] : view<[%k_span]xf32> -> vector<16xf32>
+    %vv = view.load %v_view[%va] : view<[%v_span]xf32> -> f32
+    %gv = view.load %g_view[%ga] : view<[%gb_span]xf32> -> f32
+    %bv = view.load %b_view[%ga] : view<[%gb_span]xf32> -> f32
+    %decay = scalar.expf<afn> %gv : f32
+    %p = vector.dotf<reassoc|contract> %prior, %kv, %f0 : vector<16xf32>, vector<16xf32>, f32
+    %sum = kernel.subgroup.reduce<addf> %p {cluster_size = 8} : f32
+    %pred = scalar.mulf %sum, %decay : f32
+    %res = scalar.subf %vv, %pred : f32
+    %delta = scalar.mulf %res, %bv : f32
+    %dv = vector.splat %delta : vector<16xf32>
+    %df = vector.splat %decay : vector<16xf32>
+    %sd = vector.mulf %prior, %df : vector<16xf32>
+    %next = vector.fmaf %kv, %dv, %sd : vector<16xf32>
+    %slot = index.sub %last, %t : index
+    %mod3 = index.rem %slot, %divisor : index
+    %regular_save = index.cmp eq, %mod3, %c0 : index
+    %first_row = index.cmp eq, %slot, %c3 : index
+    %anchor_write = scf.select %first_row, %flush, %first_row : i1
+    %save = scf.select %deferred, %anchor_write, %regular_save : i1
+    scf.if %save {
+      %ci = index.madd %slot, %stride, %start : index
+      // On gfx1151, four adjacent stores per quad cut the four-token cache test from 66 to 57 us.
+      // Swap each lane bit with the corresponding vector index bit to write 64 contiguous bytes per store.
+      %write_start = index.sub %ci, %quad_gap : index
+      %write_first = index.add %write_start, %quad_off : index
+      %s_0 = vector.slice %next[0] : vector<16xf32> -> vector<4xf32>
+      %s_1 = vector.slice %next[4] : vector<16xf32> -> vector<4xf32>
+      %s_2 = vector.slice %next[8] : vector<16xf32> -> vector<4xf32>
+      %s_3 = vector.slice %next[12] : vector<16xf32> -> vector<4xf32>
+      %s1x0 = scf.select %high1, %s_0, %s_1 : vector<4xf32>
+      %s1x0p, %s1x0v = kernel.subgroup.shuffle<xor> %s1x0, %flip1, %quad_width : vector<4xf32>, i32, i32
+      %s1_0 = scf.select %high1, %s1x0p, %s_0 : vector<4xf32>
+      %s1_1 = scf.select %high1, %s_1, %s1x0p : vector<4xf32>
+      %s1x2 = scf.select %high1, %s_2, %s_3 : vector<4xf32>
+      %s1x2p, %s1x2v = kernel.subgroup.shuffle<xor> %s1x2, %flip1, %quad_width : vector<4xf32>, i32, i32
+      %s1_2 = scf.select %high1, %s1x2p, %s_2 : vector<4xf32>
+      %s1_3 = scf.select %high1, %s_3, %s1x2p : vector<4xf32>
+      %s2x0 = scf.select %high2, %s1_0, %s1_2 : vector<4xf32>
+      %s2x0p, %s2x0v = kernel.subgroup.shuffle<xor> %s2x0, %flip2, %quad_width : vector<4xf32>, i32, i32
+      %s2_0 = scf.select %high2, %s2x0p, %s1_0 : vector<4xf32>
+      %s2_2 = scf.select %high2, %s1_2, %s2x0p : vector<4xf32>
+      %s2x1 = scf.select %high2, %s1_1, %s1_3 : vector<4xf32>
+      %s2x1p, %s2x1v = kernel.subgroup.shuffle<xor> %s2x1, %flip2, %quad_width : vector<4xf32>, i32, i32
+      %s2_1 = scf.select %high2, %s2x1p, %s1_1 : vector<4xf32>
+      %s2_3 = scf.select %high2, %s1_3, %s2x1p : vector<4xf32>
+      %write0_a = index.assume %write_first [range(%write_first, 0, 2147483643), lt(%write_first, %cs4)] : index
+      vector.store %s2_0, %cache_view[%write0_a] : vector<4xf32>, view<[%cache_span]xf32>
+      %write1_i = index.add %write_first, %c16 : index
+      %write1_a = index.assume %write1_i [range(%write1_i, 0, 2147483643), lt(%write1_i, %cs4)] : index
+      vector.store %s2_1, %cache_view[%write1_a] : vector<4xf32>, view<[%cache_span]xf32>
+      %write2_inc = index.constant 32 : index
+      %write2_i = index.add %write_first, %write2_inc : index
+      %write2_a = index.assume %write2_i [range(%write2_i, 0, 2147483643), lt(%write2_i, %cs4)] : index
+      vector.store %s2_2, %cache_view[%write2_a] : vector<4xf32>, view<[%cache_span]xf32>
+      %write3_inc = index.constant 48 : index
+      %write3_i = index.add %write_first, %write3_inc : index
+      %write3_a = index.assume %write3_i [range(%write3_i, 0, 2147483643), lt(%write3_i, %cs4)] : index
+      vector.store %s2_3, %cache_view[%write3_a] : vector<4xf32>, view<[%cache_span]xf32>
+    } else {
+      %lo = scf.if %deferred -> (index) {
+        %after = index.add %prefix, %t : index
+        %record = index.sub %after, %c1 : index
+        %pos = index.madd %record, %record_size, %queue_start : index
+        scf.yield %pos : index
+      } else {
+        %oldpos = index.madd %slot, %stride, %queue_start : index
+        scf.yield %oldpos : index
+      }
+      %dlo = index.add %lo, %c128 : index
+      %first_j = index.cmp eq, %j0, %c0 : index
+      scf.if %deferred {
+        // Wave zero already holds four copies of the key. Each lane writes one quarter of its vector.
+        %first_wave = index.cmp ult, %j0, %four : index
+        scf.if %first_wave {
+          %kc = index.add %lo, %i : index
+          %kd = index.madd %j0, %four, %kc : index
+          %kdst = index.assume %kd [range(%kd, 0, 2147483643), lt(%kd, %cs4)] : index
+          %lower = index.cmp ult, %j0, %two_slots : index
+          %in_pair = index.rem %j0, %two_slots : index
+          %even = index.cmp eq, %in_pair, %c0 : index
+          %ka0 = vector.slice %kv[0] : vector<16xf32> -> vector<4xf32>
+          %ka1 = vector.slice %kv[4] : vector<16xf32> -> vector<4xf32>
+          %ka2 = vector.slice %kv[8] : vector<16xf32> -> vector<4xf32>
+          %ka3 = vector.slice %kv[12] : vector<16xf32> -> vector<4xf32>
+          %pair0 = scf.select %even, %ka0, %ka1 : vector<4xf32>
+          %pair1 = scf.select %even, %ka2, %ka3 : vector<4xf32>
+          %part = scf.select %lower, %pair0, %pair1 : vector<4xf32>
+          vector.store %part, %cache_view[%kdst] : vector<4xf32>, view<[%cache_span]xf32>
+        }
+      } else {
+        scf.if %first_j {
+          %kk = index.add %lo, %i : index
+          %cs16 = index.sub %cache_span, %c15 : index
+          %kka = index.assume %kk [range(%kk, 0, 2147483631), lt(%kk, %cs16)] : index
+          vector.store %kv, %cache_view[%kka] : vector<16xf32>, view<[%cache_span]xf32>
+        }
+      }
+      scf.if %write {
+        %di = index.add %dlo, %j0 : index
+        %da = index.assume %di [range(%di, 0, 2147483646), lt(%di, %cache_span)] : index
+        view.store %delta, %cache_view[%da] : f32, view<[%cache_span]xf32>
+        scf.if %first_j {
+          %fi = index.add %dlo, %c16 : index
+          %fa = index.assume %fi [range(%fi, 0, 2147483646), lt(%fi, %cache_span)] : index
+          view.store %decay, %cache_view[%fa] : f32, view<[%cache_span]xf32>
+        }
+      }
+    }
+    %o = vector.dotf<reassoc|contract> %next, %qv, %f0 : vector<16xf32>, vector<16xf32>, f32
+    %red = kernel.subgroup.reduce<addf> %o {cluster_size = 8} : f32
+    scf.if %write {
+      %val = scalar.mulf %red, %scale : f32
+      %oi = index.madd %gt, %c128, %j : index
+      %oa = index.assume %oi [range(%oi, 0, 2147483646), lt(%oi, %dst_span)] : index
+      view.store %val, %dst_view[%oa] : f32, view<[%dst_span]xf32>
+    }
+    scf.yield %next : vector<16xf32>
+  }
+  kernel.return
+}

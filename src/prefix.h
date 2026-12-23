@@ -9,6 +9,24 @@
 #include <unordered_map>
 #include <vector>
 
+// A partial four-key block at a 7713-token resume changed Qwen4 logits on gfx1151.
+// Keep long unaligned resumes at 4096 until masked padding has no effect on attention.
+static inline bool qsa_hrx_prefill_start(llama_pos pos) {
+    return pos >= 0 && (pos % 4 == 0 || (pos < 4096 && pos % 4 == 1));
+}
+
+// Leave the final short chunk to split_equal so the rollback tail stays together.
+static inline uint32_t qsa_hrx_prefill_limit(uint32_t limit, uint32_t remaining, uint32_t keep, bool aligned) {
+    if (!aligned || remaining < 8192) {
+        return 4096;
+    }
+    uint32_t count = std::min(limit, remaining) / 4096 * 4096;
+    if (remaining > count && remaining - count < keep) {
+        count -= 4096;
+    }
+    return count;
+}
+
 // compact (maskless) visibility: each query reads the block row of its first seq id, as the attention mask does.
 // Blocks are keyed on (sequence set, position block): a block holding one sequence under two sets (seq_cp inside the
 // block) has no complete group for it, so the maskless path would drop its cells; the masked path keeps them

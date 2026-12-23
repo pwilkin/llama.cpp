@@ -59,9 +59,11 @@ bool ggml_hrx_supports_argsort(const ggml_hrx_device_context * dev, const ggml_t
 bool ggml_hrx_op_argsort(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
 bool ggml_hrx_supports_qsa_visibility(const ggml_hrx_device_context * dev, const ggml_tensor * op);
 bool ggml_hrx_op_qsa_visibility(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+ggml_tensor * ggml_hrx_decode_visibility(ggml_context * ctx, ggml_tensor * start, int64_t cells, int64_t queries, ggml_type type);
 ggml_tensor * ggml_hrx_qsa_visibility(ggml_context * ctx, int32_t begin, int64_t cells, int64_t queries, bool bias);
 bool ggml_hrx_supports_qsa_rank_bitmap(const ggml_hrx_device_context * dev, const ggml_tensor * op);
 bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+ggml_tensor * ggml_hrx_qsa_rank_mask(ggml_context * ctx, ggml_tensor * score, ggml_tensor * map, ggml_tensor * mask);
 ggml_tensor * ggml_hrx_qsa_rank_bitmap(ggml_context * ctx, ggml_tensor * score, ggml_tensor * map, ggml_tensor * mask, bool visible);
 
 bool ggml_hrx_supports_top_k(const ggml_hrx_device_context * dev, const ggml_tensor * op);
@@ -85,6 +87,8 @@ int  ggml_hrx_fuse_dsv4_hc_expert8(ggml_backend_hrx_context * ctx, const ggml_cg
 int  ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_dsv4_hc_deferred_census(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_dsv4_hc_post_norm(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
+// GGML_HRX_HC_DEC_BF16=1 selects BF16 activations for a Qwen4 POST to PRE chain.
+int  ggml_hrx_fuse_dsv4_hc_bf16(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
 // Quantized HC down matvec with SCALE and SILU in the split reduce. Up and PRE stay normal nodes.
 int  ggml_hrx_fuse_dsv4_hc_q4_down_silu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 // The decode hc mix (at most 8 tokens): MUL_MAT inject + MUL_MAT down + SCALE + SILU + MUL_MAT up + DSV4_HC_PRE as two dispatches.
@@ -113,7 +117,7 @@ int  ggml_hrx_fuse_ssm_conv_concat(ggml_backend_hrx_context * ctx, const ggml_cg
 int  ggml_hrx_fuse_gdn_conv(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_gdn_conv_panel(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 bool ggml_hrx_gdn_panel_mul_mat_ok(const ggml_hrx_device_context * dev, const ggml_tensor * node);
-ggml_hrx_kernel * ggml_hrx_gdn_panel_mul_mat_kernel(ggml_backend_hrx_context * ctx, ggml_type type, int64_t n, bool x16, bool scan);
+ggml_hrx_kernel * ggml_hrx_gdn_panel_mul_mat_kernel(ggml_backend_hrx_context * ctx, ggml_type type, int64_t n, bool x16, bool scan, bool packed);
 bool ggml_hrx_gdn_panel_mul_mat(ggml_backend_hrx_context * ctx, ggml_hrx_kernel * kernel, const ggml_tensor * node,
                               const ggml_tensor * taps, const ggml_tensor * edges, const ggml_tensor * dst);
 
@@ -140,8 +144,10 @@ void ggml_hrx_flash_attn_alloc_deps(ggml_cgraph * cgraph, ggml_backend_graph_opt
 bool ggml_hrx_supports_mul_mat_id(const ggml_hrx_device_context * dev, const ggml_tensor * op);
 bool ggml_hrx_op_mul_mat_id(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
 // ops/moe-router.cpp: SOFT_MAX, descending ARGSORT with its top-k view, GET_ROWS, SUM_ROWS, CLAMP and DIV of the MoE router as one dispatch.
+void ggml_hrx_moe_router_alloc_deps(ggml_cgraph * g, ggml_backend_graph_optimize_params * params);
 int  ggml_hrx_fuse_moe_router(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 // ops/mul-mat-id.cpp: merged gate/up MUL_MAT_ID, expert scale, SITU activation and down MUL_MAT_ID.
+void ggml_hrx_moe_swiglu_alloc_deps(ggml_backend_hrx_context * ctx, ggml_cgraph * g, ggml_backend_graph_optimize_params * params);
 int  ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 
 // ops/npu.cpp: a part of large Q8_0 MUL_MATs runs as an int8 GEMM on an XDNA NPU in the same device group.
@@ -191,6 +197,11 @@ typedef int (*ggml_hrx_fuse_fn)(ggml_backend_hrx_context * ctx, const ggml_cgrap
 void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph);
 // If a fusion starts at node i, runs it and returns its last node. name is the label for the op profiler.
 int  ggml_hrx_fuse(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, const char ** name);
+constexpr int GGML_HRX_HC_READ_BF16  = 1;
+constexpr int GGML_HRX_HC_WRITE_BF16 = 2;
+int ggml_hrx_hc_streams(const ggml_backend_hrx_context * ctx, int i);
+bool ggml_hrx_gdn_packed(const ggml_backend_hrx_context * ctx, int i);
+bool ggml_hrx_gdn_can_pack(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, const ggml_tensor * panel);
 // True if a later fusion computes node i. Then node i does not run.
 bool ggml_hrx_fuse_absorbed(const ggml_backend_hrx_context * ctx, int i);
 // True while the plan is built if no fusion has claimed node i yet.

@@ -13,6 +13,16 @@
 #include <vector>
 #include <memory>
 
+LLAMA_API bool llama_hrx_propose(llama_context * ctx, llama_batch_ext * batch, llama_token * ids);
+// LLAMA_HRX_SPEC_DEVICE: the three drafts stay on the device and the next 4-token target decode reads them there.
+// _finish returns the drafts after that decode; set_tokens then stores them in the target's KV cells.
+LLAMA_API bool llama_hrx_propose_deferred(llama_context * ctx, llama_batch_ext * batch);
+LLAMA_API bool llama_hrx_propose_finish(llama_context * ctx, llama_token * ids);
+LLAMA_API bool llama_hrx_spec_link(llama_context * target, llama_context * draft);
+LLAMA_API void llama_hrx_spec_arm(llama_context * target);
+LLAMA_API void llama_hrx_set_tokens(llama_context * ctx, llama_seq_id seq_id, llama_pos pos0, const llama_token * tokens, int32_t n);
+LLAMA_API void llama_hrx_trace_step(int step, llama_token id, const float * row, size_t width);
+
 //
 // llama architecture queries
 //

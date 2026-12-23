@@ -1619,6 +1619,10 @@ extern "C" {
     //   ne3 % ne12 == 0
     //
     // return view(a)
+    // Linear QSA bitmap strips carry the first query position plus one and the full batch end.
+    #define GGML_HRX_QSA_RANK_FIRST 12
+    #define GGML_HRX_QSA_RANK_END   13
+
     #define GGML_MUL_MAT_HRX_QSA_CLIP_BEGIN 12
     #define GGML_MUL_MAT_HRX_QSA_CLIP_SPARE 13
     #define GGML_MUL_MAT_HRX_ROUTER_SPLIT 14

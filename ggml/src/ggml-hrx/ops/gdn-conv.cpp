@@ -357,8 +357,9 @@ int ggml_hrx_fuse_gdn_conv_panel(ggml_backend_hrx_context * ctx, const ggml_cgra
     const bool tail = n % 256 != 0;
     desc.symbol = tail ? "ggml_gdn_conv_panel_edges_tail" : "ggml_gdn_conv_panel_edges";
     const bool scan = match.silu->op == GGML_OP_CONT;
-    desc.config = { { "ggml.gdn.scan_rows", scan ? "1" : "0" } };
-    ggml_hrx_kernel * project = ggml_hrx_gdn_panel_mul_mat_kernel(ctx, mm->src[0]->type, n, mm->src[1]->type == GGML_TYPE_F16, scan);
+    const bool packed = ggml_hrx_gdn_packed(ctx, i);
+    desc.config = { { "ggml.gdn.scan_rows", scan ? "1" : "0" }, { "ggml.gdn.packed", packed ? "1" : "0" } };
+    ggml_hrx_kernel * project = ggml_hrx_gdn_panel_mul_mat_kernel(ctx, mm->src[0]->type, n, mm->src[1]->type == GGML_TYPE_F16, scan, packed);
     ggml_hrx_kernel * repair  = ggml_hrx_get_kernel(ctx->device, desc);
     if (project == nullptr || repair == nullptr) {
         return -1;
