@@ -2,8 +2,6 @@ target.decl @ggml_wave64
 config.decl @ggml.flash_attn.qsa_skip_k : %value: index where [range(%value, 0, 2)]
 
 
-config.decl @ggml.flash_attn.qsa_narrow_packed_v : %value: index where [range(%value, 0, 1)]
-
 config.decl @ggml.flash_attn.qsa_narrow_fixed : %value: index where [range(%value, 0, 4)]
 
 config.decl @ggml.flash_attn.wide_rows : %value: index where [range(%value, 0, 1)]
@@ -559,11 +557,7 @@ kernel.def target(@ggml_wave64) export("ggml_flash_attn_ext_f32_f16_wmma") @ggml
   %v_o3 = scf.select %fixed, %fixed0, %actual_v_o3 : index
   %v_head = index.add %v_o2, %v_o3 : index
   %k_layout = encoding.layout.strided [%k_s1, 1] : encoding<layout>
-  %v_pack = config.get @ggml.flash_attn.qsa_narrow_packed_v : index
-  %v_packed = index.cmp ne, %v_pack, %c0 : index
-  %v_row_pitch = scf.select %v_packed, %c1, %v_s1 : index
-  %v_ch_pitch = scf.select %v_packed, %c16, %c1 : index
-  %v_layout = encoding.layout.strided [%v_row_pitch, %v_ch_pitch] : encoding<layout>
+  %v_layout = encoding.layout.strided [%v_s1, %c1] : encoding<layout>
   %dk_last = index.sub %d_k, %c15 : index
   %dk_top = index.sub %d_k, %c16 : index
   %c48 = index.constant 48 : index
@@ -787,9 +781,7 @@ kernel.def target(@ggml_wave64) export("ggml_flash_attn_ext_f32_f16_wmma") @ggml
       %v_off = index.scale %vv2, %f16_bytes : index, offset -> offset
       %v_tile = buffer.view %v_aligned[%v_off] : buffer -> view<16x[%d_v]xf16, %v_layout>
       // On gfx1151 staging the visible V rows cut the four-query 33K dispatch from 171 to 132 us. Recheck if the V layout changes.
-      %plain_v = index.cmp eq, %v_pack, %c0 : index
-      %stage_rows = scalar.andi %skip_k, %plain_v : i1
-      %n0, %n1, %n2, %n3, %n4, %n5, %n6, %n7, %n8, %n9, %n10, %n11, %n12, %n13, %n14, %n15 = scf.if %stage_rows -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) {
+      %n0, %n1, %n2, %n3, %n4, %n5, %n6, %n7, %n8, %n9, %n10, %n11, %n12, %n13, %n14, %n15 = scf.if %skip_k -> (vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>, vector<4xf32>) {
         %af = vector.fragment.load<result> %a_bcast[%c0, %c0] shape [%c16, %c16] : view<16x16xf32, %row_layout> -> vector<4xf32>
         %stage_v = buffer.view %lds[%s_off] : buffer -> view<16x40xf16>
         %part_v = index.div %lane, %c16 : index

@@ -288,7 +288,7 @@ struct common_speculative_impl {
 
     virtual void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) = 0;
 
-    // LLAMA_HRX_SPEC_DEVICE: the drafts of the last draft() that stayed on the device, once the target verified them
+    // HRX: the drafts of the last draft() that stayed on the device, once the target verified them
     virtual bool resolve(llama_seq_id /*seq_id*/, llama_tokens & /*ids*/) { return false; }
 
     // (optional) serialize/restore per-seq internal state (e.g. eagle3's deferred boundary).
@@ -2179,7 +2179,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     bool    dev_rows    = false;
     int32_t n_batch_tgt = 0;
     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
-    bool spec_device    = false; // LLAMA_HRX_SPEC_DEVICE linked
+    bool spec_device    = false; // HRX: the target reads the drafts on the device
     bool pending_device = false; // the last draft() left its tokens on the device
 
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
@@ -2281,10 +2281,11 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
         SPC_TRC("- target h rows on the device: %s\n", dev_rows ? "yes" : "no");
 
-        const char * spec_dev = getenv("LLAMA_HRX_SPEC_DEVICE");
-        if (spec_dev && atoi(spec_dev) != 0 && n_seq == 1 && dev_rows && getenv("LLAMA_HRX_MTP_CHAIN")) {
+        if (n_seq == 1 && dev_rows) {
             spec_device = llama_hrx_spec_link(ctx_tgt, ctx_dft);
-            SPC_INF("drafts stay on the device until verified: %s\n", spec_device ? "yes" : "no");
+            if (spec_device) {
+                SPC_INF("%s", "drafts stay on the device until verified\n");
+            }
         }
     }
 
@@ -2558,7 +2559,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         if (n_seq == 1 && n_drafting == 1 && backend_chains[0] && dev_rows && !chain_heads && !is_mem_shared &&
             !dparams[0].result_q && !params.probabilistic && params.p_min == 0 && params.mtp_pcum == 0 &&
-            dparams[0].result->empty() && params.n_max == 3 && std::getenv("LLAMA_HRX_MTP_CHAIN") &&
+            dparams[0].result->empty() && params.n_max == 3 &&
             adaptive_n_draft(0, params.n_max, params.n_min) == 3) {
             llama_token ids[3];
             if (spec_device && (dparams[0].n_max < 0 || dparams[0].n_max >= 3) && llama_hrx_propose_deferred(ctx_dft, batch.get())) {
@@ -2645,8 +2646,6 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
                 auto & dp = dparams.at(seq_id);
                 auto & result = *dp.result;
-
-                llama_hrx_trace_step(i, id, h_row, n_embd);
 
                 // 7a (--spec-draft-mtp-pcum): stop before a token whose inclusion drops the chain's top-1 probability product below the
                 // threshold; the first draft is always kept. Width only: whatever is proposed, the target emits the same tokens.

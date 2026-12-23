@@ -123,8 +123,7 @@ llama_memory_recurrent::llama_memory_recurrent(
         LLAMA_LOG_INFO("%s: %10s RS buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
     }
 
-    const char * mode = std::getenv("GGML_HRX_GDN_ROLLBACK");
-    if (mode && (std::strcmp(mode, "1") == 0 || std::strcmp(mode, "3") == 0) && !no_alloc && model.arch == LLM_ARCH_QWEN4EXP &&
+    if (!no_alloc && model.arch == LLM_ARCH_QWEN4EXP &&
         size == 1 && n_seq_max == 1 && n_rs_seq == 3) {
         for (auto * t : s_l) {
             if (t) {
@@ -135,7 +134,7 @@ llama_memory_recurrent::llama_memory_recurrent(
             auto * dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(rollback_rows.front()->buffer));
             auto * reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
             auto fn = reg ? reinterpret_cast<rollback_fn>(ggml_backend_reg_get_proc_address(reg, "ggml_backend_hrx_gdn_rollback")) : nullptr;
-            if (fn && fn(rollback_rows.data(), rollback_rows.size(), mode[0] == '3' ? -3 : -1)) {
+            if (fn && fn(rollback_rows.data(), rollback_rows.size(), -3)) {
                 rollback_gdn = fn;
                 LLAMA_LOG_INFO("%s: enabled HRX compact GDN rollback for %zu layers\n", __func__, rollback_rows.size());
             }

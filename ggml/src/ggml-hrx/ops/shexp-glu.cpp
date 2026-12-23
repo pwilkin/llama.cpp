@@ -27,10 +27,8 @@ static bool ggml_hrx_shexp_glu_mat(const ggml_hrx_device_context * dev, const gg
 }
 
 int ggml_hrx_fuse_shexp_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
-    // GGML_HRX_SHEXP_GLU=1
-    static const bool on = [] { const char * e = std::getenv("GGML_HRX_SHEXP_GLU"); return e && std::strcmp(e, "1") == 0; }();
     const ggml_hrx_device_context * dev = ctx->device;
-    if (!on || ctx->npu != nullptr || g->nodes[i]->op != GGML_OP_MUL_MAT || std::strcmp(dev->arch->name, "gfx1151") != 0 ||
+    if (ctx->npu != nullptr || g->nodes[i]->op != GGML_OP_MUL_MAT || std::strcmp(dev->arch->name, "gfx1151") != 0 ||
         dev->arch->matrix_op != GGML_HRX_MATRIX_OP_WMMA_GFX11 || !dev->arch->wave32) {
         return -1;
     }
@@ -76,8 +74,7 @@ int ggml_hrx_fuse_shexp_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * 
     const int ni = scalar ? ggml_hrx_next_node(g, next) : -1;
     const ggml_tensor * router = ni >= 0 ? g->nodes[ni] : nullptr;
     const ggml_tensor * wr = router && router->op == GGML_OP_MUL_MAT ? router->src[0] : nullptr;
-    const bool join = [] { const char * e = std::getenv("GGML_HRX_SHEXP_ROUTER4"); return e && std::strcmp(e, "1") == 0; }();
-    const bool paired = join && x->ne[1] == 4 && wr && router->src[1] == x && wr->type == GGML_TYPE_BF16 &&
+    const bool paired = x->ne[1] == 4 && wr && router->src[1] == x && wr->type == GGML_TYPE_BF16 &&
         ggml_is_matrix(wr) && wr->ne[0] == 2048 && wr->ne[1] == 256 && router->type == GGML_TYPE_F32 &&
         x->ne[1] <= dev->tune->mul_mat_vec[GGML_TYPE_BF16].max_cols && ggml_hrx_mul_mat_vec_f_lanes(2048) == 128 &&
         ggml_is_contiguous(wr) && ggml_is_contiguous(router) && ggml_hrx_tensor_on_device(wr) &&

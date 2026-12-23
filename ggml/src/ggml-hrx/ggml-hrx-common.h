@@ -65,11 +65,6 @@ struct ggml_hrx_device_context {
     // Locks buffer fills, copies and uploads that run outside a backend stream.
     std::mutex   buffer_mutex;
     hrx_stream_t buffer_stream  = nullptr;
-    // GGML_HRX_SHARED_STREAM=1: one in-order stream for every backend of the device, so work of different contexts
-    // (MTP draft and target) needs no cross-stream wait
-    hrx_stream_t shared_stream  = nullptr;
-    int          shared_users   = 0;
-    std::mutex   shared_stream_mutex;
     // True until the host waits for buffer_stream. A flush is not enough: transfer_queue reads do not wait for buffer_stream.
     bool         upload_pending = false;
     // Last graph of each backend stream. Fills wait for them: a graph can still write the KV cells that a fill clears.

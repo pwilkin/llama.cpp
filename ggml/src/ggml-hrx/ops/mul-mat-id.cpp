@@ -30,28 +30,19 @@ static bool ggml_hrx_mul_mat_id_kquant(ggml_type type) {
     return type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q6_K;
 }
 
-// Q5_K gate and up projections (K > rows) through the 128-route kernel instead of the exact path, on gfx1151 with GGML_HRX_Q5_WMMA=1.
-// The f16 input holds the Q8_K values of the exact path (ggml_mul_mat_id_x16_q8k). Down (K < rows) too with GGML_HRX_Q5_DOWN_WMMA=1:
+// Q5_K gate, up and down projections through the 128-route kernel instead of the exact path, on gfx1151.
+// The f16 input holds the Q8_K values of the exact path (ggml_mul_mat_id_x16_q8k). Down (K < rows):
 // Qwen4-35B-A3B UD-Q4_K_XL, gfx1151, 2026-12-11, mean KLD against the exact path (4 corpora, c 8192) of layer 0 alone 0.009, but the
 // exact path itself is 0.017 from the llama.cpp CPU backend and early-layer changes of that size add ~0.0001 to it (2026-12-12).
 // Not in ggml_hrx_mul_mat_id_kquant: the GEMVs below the 128-route kernel have no Q5_K decode.
 static bool ggml_hrx_q5_wmma(const ggml_hrx_device_context * dev, const ggml_tensor * w) {
-    static const bool enabled = [] {
-        const char * v = std::getenv("GGML_HRX_Q5_WMMA");
-        return v != nullptr && std::strcmp(v, "1") == 0;
-    }();
-    static const bool down = [] {
-        const char * v = std::getenv("GGML_HRX_Q5_DOWN_WMMA");
-        return v != nullptr && std::strcmp(v, "1") == 0;
-    }();
-    return enabled && w != nullptr && w->type == GGML_TYPE_Q5_K && (w->ne[0] > w->ne[1] || down) &&
-           std::strcmp(dev->arch->name, "gfx1151") == 0;
+    return w != nullptr && w->type == GGML_TYPE_Q5_K && std::strcmp(dev->arch->name, "gfx1151") == 0;
 }
 
 // ggml_mul_mat_id_x16 with the Q8_K values for a Q5_K weight: rows of k f32 values (k % 256 == 0) at x_off, x_s1 and x_s2 (floats,
 // row = token * ne11 + slot) to f16 rows of k halves at xh_off.
 static bool ggml_hrx_mmid_x16_q8k(ggml_backend_hrx_context * ctx, const ggml_tensor * x, int64_t x_off, int64_t x_s1, int64_t x_s2,
-                                  int64_t x_span, int64_t ne11, int64_t rows, int64_t k, const ggml_tensor * xh, int64_t xh_off, int64_t pad) {
+                                  int64_t x_span, int64_t ne11, int64_t rows, int64_t k, const ggml_tensor * xh, int64_t xh_off) {
     if (k % 256 != 0) {
         return false;
     }
@@ -60,7 +51,7 @@ static bool ggml_hrx_mmid_x16_q8k(ggml_backend_hrx_context * ctx, const ggml_ten
     desc.symbol = "ggml_mul_mat_id_x16_q8k";
     const int64_t n_blocks = rows * (k / 256);
     return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { n_blocks },
-        { n_blocks, k, ne11, x_off, x_s1, x_s2, x_span, xh_off, xh_off + rows * (k + pad), k + pad }, { x, xh });
+        { n_blocks, k, ne11, x_off, x_s1, x_s2, x_span, xh_off, xh_off + rows * k }, { x, xh });
 }
 
 // The 8-bit GEMVs that read an expert once for all the routes of a call that use it (kernels/matmul/mul_mat_id_q8.loom, ggml_mul_mat_id_vq*_b):
@@ -102,20 +93,10 @@ static constexpr int64_t GGML_HRX_Q5_DIRECT_ROUTES = 65535;
 static constexpr int64_t GGML_HRX_Q5_GROUPED_ROUTES = 524288;
 static constexpr int64_t GGML_HRX_Q5_ROUTE_TILE = 16;
 
-static int ggml_hrx_q5_exact_tiled_min() {
-    static const int min_routes = [] {
-        const char * enabled = std::getenv("GGML_CPU_TILED_MM");
-        if (enabled != nullptr && std::atoi(enabled) == 0) {
-            return INT_MAX;
-        }
-        const char * forced = std::getenv("GGML_CPU_TILED_MM_FORCE");
-        return forced != nullptr && std::atoi(forced) == 1 ? 1 : 8;
-    }();
-    return min_routes;
-}
+static constexpr int GGML_HRX_Q5_TILED_MIN = 8; // routes of an expert from which the CPU backend takes its tiled kernel
 
 static bool ggml_hrx_q5_exact_grouped(int64_t n_routes, int64_t n_as) {
-    return n_routes >= 8 * GGML_HRX_Q5_ROUTE_TILE && n_as < 1024 && ggml_hrx_q5_exact_tiled_min() != INT_MAX;
+    return n_routes >= 8 * GGML_HRX_Q5_ROUTE_TILE && n_as < 1024;
 }
 
 static bool ggml_hrx_q6_exact_large(const ggml_tensor * op) {
@@ -125,14 +106,11 @@ static bool ggml_hrx_q6_exact_large(const ggml_tensor * op) {
     if (w->type != GGML_TYPE_Q6_K || w->ne[0] != 512 || op->ne[0] != 2048 ||
         ids->ne[0] != 8 || ids->ne[1] != 32768 || x->ne[1] != 8 || x->ne[2] != 32768 ||
         w->ne[2] >= 1024 || w->ne[3] != 1 || x->ne[3] != 1 || op->ne[3] != 1 ||
-        !ggml_is_contiguous(w) || !ggml_is_contiguous(x) || !ggml_is_contiguous(op) ||
-        ggml_hrx_q5_exact_tiled_min() == INT_MAX) {
+        !ggml_is_contiguous(w) || !ggml_is_contiguous(x) || !ggml_is_contiguous(op)) {
         return false;
     }
     const ggml_prec prec = ggml_prec_get_src(op, 1);
-    const char * mode = std::getenv("GGML_HRX_Q6_LARGE_ROUTES");
-    return (prec == GGML_PREC_UNDEFINED || prec >= GGML_PREC_Q8) &&
-           mode != nullptr && std::strcmp(mode, "1") == 0;
+    return prec == GGML_PREC_UNDEFINED || prec >= GGML_PREC_Q8;
 }
 
 // All kernels sum in F32. This meets each accumulator precision request (ggml_prec_get_acc).
@@ -178,8 +156,7 @@ bool ggml_hrx_supports_mul_mat_id(const ggml_hrx_device_context * dev, const ggm
     }
     const bool q5_large = w->type == GGML_TYPE_Q5_K && n_routes > GGML_HRX_Q5_DIRECT_ROUTES;
     if (q5_large) {
-        const char * large = std::getenv("GGML_HRX_Q5_LARGE_ROUTES");
-        if (large == nullptr || std::strcmp(large, "1") != 0 || n_routes > GGML_HRX_Q5_GROUPED_ROUTES ||
+        if (n_routes > GGML_HRX_Q5_GROUPED_ROUTES ||
             ids->ne[0] > GGML_HRX_Q5_DIRECT_ROUTES || x->ne[1] > GGML_HRX_Q5_DIRECT_ROUTES ||
             w->ne[0] / 256 * x->ne[1] * x->ne[2] > INT_MAX / 292 ||
             !ggml_hrx_q5_exact_grouped(n_routes, w->ne[2])) {
@@ -295,14 +272,11 @@ struct ggml_hrx_mmid128_scratch {
     const ggml_tensor * staged = nullptr;
     int64_t             records = 0;
     int64_t             xh_off  = 0;
-    int                 pad     = 0; // rows with 64 more values, a sum: 1 activations, 2 down rows, 4 input
+    int64_t             pad     = 0; // more values after each row of the activations and the down rows
 };
 
-// gfx1151: rows at a power-of-two distance share few cache sets. Loom pads the same buffers.
-static int ggml_hrx_row_pad() {
-    static const int pad = [] { const char * v = std::getenv("GGML_HRX_ROW_PAD"); return v ? std::atoi(v) : 0; }();
-    return pad;
-}
+// gfx1151: rows at a power-of-two distance share few cache sets. 64 more values cut the Qwen4 gate and down kernels by 3 to 5 %.
+static constexpr int64_t GGML_HRX_MOE_ROW_PAD = 64;
 
 // Groups the routes into records of 128 and copies src1 of node to f16 rows (token * ne11 + slot). extra: scratch halves
 // after the f16 rows.
@@ -310,14 +284,13 @@ static bool ggml_hrx_mmid128_prepare(ggml_backend_hrx_context * ctx, const ggml_
     const ggml_tensor * x = node->src[1];
     const int64_t k      = x->ne[0];
     const int64_t x_rows = x->ne[1] * x->ne[2];
-    const int64_t pad    = sc.pad & 4 ? 64 : 0;
     size_t table_bytes = 0;
-    sc.scratch = ggml_hrx_mul_mat_id_routes(ctx, node, 128, &sc.records, (size_t) ((k + pad) * x_rows + extra) * sizeof(ggml_fp16_t), &table_bytes);
+    sc.scratch = ggml_hrx_mul_mat_id_routes(ctx, node, 128, &sc.records, (size_t) (k * x_rows + extra) * sizeof(ggml_fp16_t), &table_bytes);
     if (sc.scratch == nullptr) {
         return false;
     }
     sc.xh_off = (int64_t) (table_bytes / sizeof(ggml_fp16_t));
-    if (sc.xh_off + (k + pad) * x_rows + extra >= INT_MAX) {
+    if (sc.xh_off + k * x_rows + extra >= INT_MAX) {
         return false;
     }
     if (sc.staged) {
@@ -325,7 +298,7 @@ static bool ggml_hrx_mmid128_prepare(ggml_backend_hrx_context * ctx, const ggml_
     }
     if (node->src[0]->type == GGML_TYPE_Q5_K) {
         return ggml_hrx_mmid_x16_q8k(ctx, x, 0, (int64_t) (x->nb[1] / 4), (int64_t) (x->nb[2] / 4), (int64_t) (ggml_nbytes(x) / 4), x->ne[1],
-                                     x_rows, k, sc.scratch, sc.xh_off, pad);
+                                     x_rows, k, sc.scratch, sc.xh_off);
     }
     ggml_hrx_kernel_desc cvt;
     cvt.file   = "matmul/mul_mat_id_wmma.loom";
@@ -334,7 +307,7 @@ static bool ggml_hrx_mmid128_prepare(ggml_backend_hrx_context * ctx, const ggml_
     return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, cvt), { n_items },
         {
             n_items, k / 8, x->ne[1], (int64_t) (x->nb[1] / 4), (int64_t) (x->nb[2] / 4), (int64_t) (ggml_nbytes(x) / 4),
-            sc.xh_off, sc.xh_off + (k + pad) * x_rows, k + pad,
+            sc.xh_off, sc.xh_off + k * x_rows,
         },
         { x, sc.scratch });
 }
@@ -354,8 +327,7 @@ static bool ggml_hrx_qwen4_gate(const ggml_backend_hrx_context * ctx, const ggml
     const int64_t k = w->ne[0];
     const int64_t n_ff = w->ne[1];
     const bool sep = glu && glu->up;
-    static const char * gate = std::getenv("GGML_HRX_PF_GATE");
-    return gate && std::strcmp(gate, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
+    return std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
         sep && !glu->es && !act_dst && ne11 == 1 && n_ids == 8 && ids->ne[1] >= 256 && ids->ne[1] <= 32768 &&
         k == 2048 && n_ff == 512 && w->ne[2] == 256 && (w->type == GGML_TYPE_Q4_K || w->type == GGML_TYPE_Q5_K) &&
         ggml_is_contiguous(w) && ggml_is_contiguous(glu->up) && w->data != glu->up->data;
@@ -364,8 +336,7 @@ static bool ggml_hrx_qwen4_gate(const ggml_backend_hrx_context * ctx, const ggml
 static bool ggml_hrx_qwen4_down(const ggml_backend_hrx_context * ctx, const ggml_tensor * node, int64_t ne11, const ggml_tensor * es, const ggml_tensor * rw) {
     const auto * w = node->src[0];
     const auto * ids = node->src[2];
-    static const char * down = std::getenv("GGML_HRX_PF_DOWN");
-    return down && std::strcmp(down, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
+    return std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
         !es && rw && rw->type == GGML_TYPE_F32 && rw->nb[1] == 4 && rw->nb[2] == 32 && ggml_nelements(rw) == ids->ne[0] * ids->ne[1] &&
         ne11 == 8 && ids->ne[0] == 8 && ids->ne[1] >= 256 && ids->ne[1] <= 32768 && w->ne[0] == 512 && w->ne[1] == 2048 && w->ne[2] == 256 &&
         (w->type == GGML_TYPE_Q5_K || w->type == GGML_TYPE_Q6_K) && ggml_is_contiguous(w);
@@ -383,7 +354,7 @@ static bool ggml_hrx_mmid128_run(ggml_backend_hrx_context * ctx, const ggml_tens
     const ggml_tensor * ids = node->src[2];
     const int64_t n_ids  = ids->ne[0];
     const int64_t k      = w->ne[0];
-    const int64_t xh_end = xh_off + (k + (sc.pad & (ne11 == 1 ? 4 : 1) ? 64 : 0)) * ne11 * ids->ne[1];
+    const int64_t xh_end = xh_off + (k + (ne11 == 1 ? 0 : sc.pad)) * ne11 * ids->ne[1];
     const bool    sep    = glu != nullptr && glu->up != nullptr;
     // Rows of the launch: the gate rows, then the up rows.
     const int64_t n_rows = sep ? 2 * w->ne[1] : w->ne[1];
@@ -392,14 +363,14 @@ static bool ggml_hrx_mmid128_run(ggml_backend_hrx_context * ctx, const ggml_tens
     if (!glu && out_f16 && out_off == xh_end && ggml_hrx_qwen4_down(ctx, node, ne11, es, rw)) {
         desc.file   = "matmul/qwen4_gate.loom";
         desc.symbol = w->type == GGML_TYPE_Q5_K ? "ggml_qwen4_down_q5" : "ggml_qwen4_down_q6";
-        desc.config = { { "ggml.prefill_gate.q5", "0" }, { "ggml.prefill_gate.pad", std::to_string(sc.pad) } };
+        desc.config = { { "ggml.prefill_gate.q5", "0" }, { "ggml.prefill_gate.pad", sc.pad ? "1" : "0" } };
         return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { sc.records * 16 },
                 { ids->ne[1], sc.records, xh_off, out_off }, { sc.scratch, w, rw });
     }
     if (out_off == xh_end && ggml_hrx_qwen4_gate(ctx, node, w, ne11, glu, act_dst)) {
         desc.file   = "matmul/qwen4_gate.loom";
         desc.symbol = "ggml_qwen4_gate";
-        desc.config = { { "ggml.prefill_gate.q5", w->type == GGML_TYPE_Q5_K ? "1" : "0" }, { "ggml.prefill_gate.pad", std::to_string(sc.pad) } };
+        desc.config = { { "ggml.prefill_gate.q5", w->type == GGML_TYPE_Q5_K ? "1" : "0" }, { "ggml.prefill_gate.pad", sc.pad ? "1" : "0" } };
         return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { sc.records * 8 },
                 { ids->ne[1], sc.records, sc.staged ? 0 : xh_off, out_off }, { sc.scratch, w, glu->up, sc.staged ? sc.staged : sc.scratch });
     }
@@ -454,16 +425,12 @@ static bool ggml_hrx_mmid128_run(ggml_backend_hrx_context * ctx, const ggml_tens
 }
 
 static bool ggml_hrx_short_routes(const ggml_tensor * ids) {
-    static const char * mode = std::getenv("GGML_HRX_SHORT_ROUTES");
-    return ids->ne[0] == 8 && (ids->ne[1] == 2 || ids->ne[1] == 3) && mode && std::strcmp(mode, "1") == 0;
+    return ids->ne[0] == 8 && (ids->ne[1] == 2 || ids->ne[1] == 3);
 }
 
 static bool ggml_hrx_q5_route_pair_match(ggml_backend_hrx_context * ctx, const ggml_tensor * w, const ggml_tensor * x,
                                         const ggml_tensor * ids, const ggml_tensor * dst) {
-    static const char * mode = std::getenv("GGML_HRX_Q5_ROUTE_PAIR");
-    const bool two = ids->ne[1] == 2 && mode && (std::strcmp(mode, "1") == 0 || (w->ne[0] == 512 && std::strcmp(mode, "down") == 0));
-    const bool group = (ids->ne[1] == 4 || ggml_hrx_short_routes(ids)) && mode && (std::strcmp(mode, "4") == 0 || (w->ne[0] == 512 && std::strcmp(mode, "down4") == 0));
-    return (two || group) &&
+    return (ids->ne[1] == 4 || ggml_hrx_short_routes(ids)) &&
            std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
            ids->ne[0] == 8 && ids->ne[2] == 1 && ids->ne[3] == 1 &&
            x->ne[2] == ids->ne[1] && x->ne[3] == 1 && w->ne[2] >= 1 && w->ne[2] <= 1024 &&
@@ -486,23 +453,15 @@ static bool ggml_hrx_q5_route_pair(ggml_backend_hrx_context * ctx, const ggml_te
     desc.file = "matmul/mul_mat_id_q5_exact.loom";
     desc.libs = { "matmul/lib/mm_id.loom", "motifs/q4_k_moe.loom" };
     desc.config = { { "ggml.mul_mat_id.pair_routes", std::to_string(n_routes) } };
-    desc.symbol = "ggml_q5_exact_pair_routes";
-    auto * routes = ggml_hrx_get_kernel(ctx->device, desc);
-    desc.symbol = "ggml_q5_exact_quantize";
-    auto * quant = ggml_hrx_get_kernel(ctx->device, desc);
-    static const char * prep_mode = std::getenv("GGML_HRX_Q5_PREP_ONE");
-    ggml_hrx_kernel * prep = nullptr;
-    if (prep_mode && std::strcmp(prep_mode, "1") == 0) {
-        desc.symbol = "ggml_q5_exact_pair_prep";
-        prep = ggml_hrx_get_kernel(ctx->device, desc);
-    }
+    desc.symbol = "ggml_q5_exact_pair_prep";
+    auto * prep = ggml_hrx_get_kernel(ctx->device, desc);
     desc.symbol = u == nullptr ? "ggml_q5_exact_pair_down" : "ggml_q5_exact_pair_gate_up";
     desc.libs.push_back("matmul/lib/mm_id_q6_exact.loom");
     if (u != nullptr) {
         desc.libs.push_back("elementwise/swiglu_f32.loom");
     }
     auto * consume = ggml_hrx_get_kernel(ctx->device, desc);
-    if (routes == nullptr || quant == nullptr || consume == nullptr) {
+    if (prep == nullptr || consume == nullptr) {
         return false;
     }
 
@@ -513,25 +472,18 @@ static bool ggml_hrx_q5_route_pair(ggml_backend_hrx_context * ctx, const ggml_te
         : std::vector<const ggml_tensor *>{ w, u, scratch, dst };
     ctx->dispatch_writes = &writes;
     // The route records and the Q8_K blocks go to disjoint scratch ranges, so one launch can write both.
-    const bool prepared = prep != nullptr
-        ? ggml_hrx_dispatch(ctx, prep, { blocks },
+    const bool ok =
+        ggml_hrx_dispatch(ctx, prep, { blocks },
             { blocks, n_k, x->ne[1], (int64_t) (x->nb[1] / 4), (int64_t) (x->nb[2] / 4), route_bytes / 4,
-              w->ne[2], (int64_t) (ids->nb[0] / 4), (int64_t) (ids->nb[1] / 4), (int64_t) (ggml_nbytes(ids) / 4) }, { x, ids, scratch })
-        : ggml_hrx_dispatch(ctx, routes, {},
-            { w->ne[2], (int64_t) (ids->nb[0] / 4), (int64_t) (ids->nb[1] / 4), (int64_t) (ggml_nbytes(ids) / 4) }, { ids, scratch }) &&
-          ggml_hrx_dispatch(ctx, quant, { blocks },
-            { blocks, n_k, x->ne[1], (int64_t) (x->nb[1] / 4), (int64_t) (x->nb[2] / 4), route_bytes / 4 }, { x, scratch });
-    const bool ok = prepared &&
+              w->ne[2], (int64_t) (ids->nb[0] / 4), (int64_t) (ids->nb[1] / 4), (int64_t) (ggml_nbytes(ids) / 4) }, { x, ids, scratch }) &&
         ggml_hrx_dispatch(ctx, consume, { w->ne[1] },
-            { (int64_t) (w->nb[1] / 4), (int64_t) (w->nb[2] / 4), ggml_hrx_q5_exact_tiled_min() }, buffers);
+            { (int64_t) (w->nb[1] / 4), (int64_t) (w->nb[2] / 4), GGML_HRX_Q5_TILED_MIN }, buffers);
     ctx->dispatch_writes = prev;
     return ok;
 }
 
 static bool ggml_hrx_q5_one(const ggml_backend_hrx_context * ctx, const ggml_tensor * ids) {
-    static const char * mode = std::getenv("GGML_HRX_Q5_ONE");
-    return mode && std::strcmp(mode, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
-           ggml_hrx_q5_exact_tiled_min() == 8 && ids->ne[0] == 8 && ids->ne[1] == 1 && ggml_is_contiguous(ids);
+    return std::strcmp(ctx->device->arch->name, "gfx1151") == 0 && ids->ne[0] == 8 && ids->ne[1] == 1 && ggml_is_contiguous(ids);
 }
 
 static bool ggml_hrx_mul_mat_id_cpu_exact(ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
@@ -548,10 +500,8 @@ static bool ggml_hrx_mul_mat_id_cpu_exact(ggml_backend_hrx_context * ctx, const 
     const int64_t n_routes = n_ids * ids->ne[1];
     const int64_t n_as = w->ne[2];
     const int64_t q_blocks = n_k * x->ne[1] * x->ne[2];
-    const int tiled_min = ggml_hrx_q5_exact_tiled_min();
-    const char * mode = std::getenv("GGML_HRX_Q5_ROUTE32");
-    const bool wide = w->type == GGML_TYPE_Q5_K && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
-                      mode != nullptr && std::strcmp(mode, "1") == 0;
+    const int tiled_min = GGML_HRX_Q5_TILED_MIN;
+    const bool wide = w->type == GGML_TYPE_Q5_K && std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
     const int64_t route_tile = wide ? 32 : GGML_HRX_Q5_ROUTE_TILE;
     const bool grouped = ggml_hrx_q5_exact_grouped(n_routes, n_as);
     int64_t records = 0;
@@ -600,9 +550,6 @@ static bool ggml_hrx_mul_mat_id_cpu_exact(ggml_backend_hrx_context * ctx, const 
             return false;
         }
         desc.file = "matmul/mul_mat_id_q5_exact_tiled.loom";
-        const char * act_lds = std::getenv("GGML_HRX_Q5_ACT_LDS");
-        const bool act_stage = wide && act_lds != nullptr && std::strcmp(act_lds, "1") == 0;
-        desc.config.push_back({ "ggml.mul_mat_id.q5_act_lds", act_stage ? "1" : "0" });
         desc.symbol = "ggml_mmid_cpu_exact_tiled";
         return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { w->ne[1], records }, args, { w, scratch, node });
     }
@@ -663,8 +610,7 @@ bool ggml_hrx_op_mul_mat_id(ggml_backend_hrx_context * ctx, const ggml_tensor * 
         ggml_hrx_kernel_desc vd;
         vd.file    = "matmul/mul_mat_id_q8.loom";
         const char * bucket = ggml_hrx_mul_mat_id_bucket(w, ids, false);
-        const char * q6 = std::getenv("GGML_HRX_Q6_ONE");
-        if (w->type == GGML_TYPE_Q6_K && w->ne[0] == 512 && ids->ne[1] == 1 && q6 && std::strcmp(q6, "1") == 0 &&
+        if (w->type == GGML_TYPE_Q6_K && w->ne[0] == 512 && ids->ne[1] == 1 &&
             std::strcmp(ctx->device->arch->name, "gfx1151") == 0) {
             bucket = nullptr;
         }
@@ -680,12 +626,8 @@ bool ggml_hrx_op_mul_mat_id(ggml_backend_hrx_context * ctx, const ggml_tensor * 
         };
         if (bucket != nullptr) {
             if (w->type == GGML_TYPE_Q6_K) {
-                const char * order = std::getenv("GGML_HRX_Q6_ROUTE_FIRST");
-                const bool swap = (ids->ne[1] == 4 || ggml_hrx_short_routes(ids)) && order && std::strcmp(order, "1") == 0 &&
-                                  std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
-                const char * match = std::getenv("GGML_HRX_Q6_MATCH32");
-                const bool match32 = swap && ids->ne[0] == 8 && w->ne[0] == 512 && x->ne[1] == 8 &&
-                                     match && std::strcmp(match, "1") == 0;
+                const bool swap = (ids->ne[1] == 4 || ggml_hrx_short_routes(ids)) && std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
+                const bool match32 = swap && ids->ne[0] == 8 && w->ne[0] == 512 && x->ne[1] == 8;
                 vd.config.push_back({ "ggml.mmid.match32", match32 ? "1" : "0" });
                 vd.config.push_back({ "ggml.mmid.route_first", swap ? "1" : "0" });
             }
@@ -1074,14 +1016,10 @@ static int ggml_hrx_moe_swiglu_head(ggml_backend_hrx_context * ctx, const ggml_c
 // The shared expert has already cast this input to f16. On gfx1151 Qwen4 at 16k the second cast costs
 // 0.84 ms per Q4_K layer. Q5_K needs Q8_K rounding. Below 2048 tokens the saved cast did not pay for reuse.
 static ggml_tensor * ggml_hrx_shared_cast(const ggml_cgraph * g, int i, bool allocated) {
-    static const bool on = [] {
-        const char * v = std::getenv("GGML_HRX_PF_REUSE");
-        return v && std::strcmp(v, "1") == 0;
-    }();
     const auto * node = g->nodes[i];
     const auto * w = node->src[0];
     const auto * x = node->src[1];
-    if (!on || w->type != GGML_TYPE_Q4_K || w->ne[0] != 2048 || w->ne[1] != 512 || w->ne[2] != 256 ||
+    if (w->type != GGML_TYPE_Q4_K || w->ne[0] != 2048 || w->ne[1] != 512 || w->ne[2] != 256 ||
         x->op != GGML_OP_RESHAPE || x->type != GGML_TYPE_F32 || x->ne[1] != 1 || x->ne[2] < 2048 || x->ne[2] > 32768 ||
         x->ne[3] != 1 || !ggml_is_contiguous(x)) {
         return nullptr;
@@ -1217,8 +1155,7 @@ static bool ggml_hrx_moe_swiglu_pair_match_at(ggml_backend_hrx_context * ctx, co
 }
 
 static int ggml_hrx_fuse_q5_narrow_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
-    static const char * mode = std::getenv("GGML_HRX_Q5_DECODE_GLU");
-    if (mode == nullptr || std::strcmp(mode, "1") != 0 || std::strcmp(ctx->device->arch->name, "gfx1151") != 0 ||
+    if (std::strcmp(ctx->device->arch->name, "gfx1151") != 0 ||
         g->nodes[i]->op != GGML_OP_MUL_MAT_ID || g->nodes[i]->src[0]->type != GGML_TYPE_Q5_K) {
         return -1;
     }
@@ -1306,7 +1243,7 @@ static int ggml_hrx_fuse_q5_narrow_glu(ggml_backend_hrx_context * ctx, const ggm
             { blocks, n_k, 1, (int64_t) (x->nb[1] / 4), (int64_t) (x->nb[2] / 4), q_words }, { x, scratch }) &&
         ggml_hrx_dispatch(ctx, glu, { w->ne[1], routes },
             { w->ne[1], n_k, experts, ids->ne[0], 1, (int64_t) (w->nb[1] / 4), (int64_t) (w->nb[2] / 4),
-                i_s0, i_s1, i_span, (int64_t) (act->nb[1] / 4), (int64_t) (act->nb[2] / 4), q_words, ggml_hrx_q5_exact_tiled_min() },
+                i_s0, i_s1, i_span, (int64_t) (act->nb[1] / 4), (int64_t) (act->nb[2] / 4), q_words, GGML_HRX_Q5_TILED_MIN },
             { w, u, ids, scratch, act });
     ctx->dispatch_writes = prev;
     if (!ok) {
@@ -1316,8 +1253,7 @@ static int ggml_hrx_fuse_q5_narrow_glu(ggml_backend_hrx_context * ctx, const ggm
 }
 
 static int ggml_hrx_fuse_q5_wide_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
-    static const char * mode = std::getenv("GGML_HRX_Q5_WIDE_GLU");
-    if (mode == nullptr || std::strcmp(mode, "1") != 0 || std::strcmp(ctx->device->arch->name, "gfx1151") != 0 ||
+    if (std::strcmp(ctx->device->arch->name, "gfx1151") != 0 ||
         g->nodes[i]->op != GGML_OP_MUL_MAT_ID || g->nodes[i]->src[0]->type != GGML_TYPE_Q5_K) {
         return -1;
     }
@@ -1367,7 +1303,7 @@ static int ggml_hrx_fuse_q5_wide_glu(ggml_backend_hrx_context * ctx, const ggml_
     const int64_t i_s0 = ids->nb[0] / 4;
     const int64_t i_s1 = ids->nb[1] / 4;
     const int64_t i_span = ggml_nbytes(ids) / 4;
-    const int tiled_min = ggml_hrx_q5_exact_tiled_min();
+    const int tiled_min = GGML_HRX_Q5_TILED_MIN;
     const size_t hist_bytes = GGML_PAD(experts * sizeof(int32_t), 256);
     int64_t records = 0;
     size_t hist_off = 0;
@@ -1463,14 +1399,11 @@ int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cg
         if (!ggml_hrx_moe_swiglu_match_at(ctx, cgraph, i, mt)) {
             mt = ggml_hrx_moe_glu_match();
             if (!ggml_hrx_moe_swiglu_pair_match_at(ctx, cgraph, i, mt)) {
-                // A down that is not for the 128-route kernel (Q5_K): gate, up and SwiGLU in one launch to act, with GGML_HRX_MOE_GLU_HEAD=1.
+                // A down that is not for the 128-route kernel (Q5_K): gate, up and SwiGLU in one launch to act.
                 // gfx1151, Qwen4-35B-A3B layers 0-15, 4096 tokens (model graph, device timestamps, 2026-12-11): 4.9 ms against 6.5 ms.
-                static const bool head_on = [] {
-                    const char * v = std::getenv("GGML_HRX_MOE_GLU_HEAD");
-                    return v != nullptr && std::strcmp(v, "1") == 0;
-                }();
-                mt   = ggml_hrx_moe_glu_match();
-                head = head_on && (mt.last = ggml_hrx_moe_swiglu_head(ctx, cgraph, i, true, mt)) >= 0;
+                mt      = ggml_hrx_moe_glu_match();
+                mt.last = ggml_hrx_moe_swiglu_head(ctx, cgraph, i, true, mt);
+                head    = mt.last >= 0;
                 if (!head) {
                     return -1;
                 }
@@ -1516,15 +1449,10 @@ int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cg
             (int64_t) (mt.act->nb[1] / 4), (int64_t) (mt.act->nb[2] / 4), (int64_t) (ggml_nbytes(mt.act) / 4),
         };
         if (bucket != nullptr) {
-            const char * mode = std::getenv("GGML_HRX_Q4_ONE");
-            const bool single = ids->ne[1] == 1 && mode && std::strcmp(mode, "1") == 0 &&
-                                std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
-            const char * order = std::getenv("GGML_HRX_Q4_ROUTE_FIRST");
-            const bool swap = (ids->ne[1] == 4 || ggml_hrx_short_routes(ids)) && order && std::strcmp(order, "1") == 0 &&
-                              std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
-            const char * match = std::getenv("GGML_HRX_Q4_MATCH32");
-            const bool match32 = swap && ids->ne[0] == 8 && wg->ne[0] == 2048 && x->ne[1] == 1 &&
-                                 match && std::strcmp(match, "1") == 0;
+            const bool gfx1151 = std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
+            const bool single  = ids->ne[1] == 1 && gfx1151;
+            const bool swap    = (ids->ne[1] == 4 || ggml_hrx_short_routes(ids)) && gfx1151;
+            const bool match32 = swap && ids->ne[0] == 8 && wg->ne[0] == 2048 && x->ne[1] == 1;
             vd.config.push_back({ "ggml.mmid.match32", match32 ? "1" : "0" });
             vd.config.push_back({ "ggml.mmid.route_first", swap ? "1" : "0" });
             vd.config.push_back({ "ggml.mmid.single", single ? "1" : "0" });
@@ -1551,15 +1479,15 @@ int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cg
     const bool prefill_gate = mt.up && ggml_hrx_qwen4_gate(ctx, mt.gu, mt.gu->src[0], x->ne[1], &mt.glu, nullptr);
     // the gate, the down kernel and the sum in the HC combine know the wider rows
     if (prefill_gate && ggml_hrx_moe_deferred(ctx, i) && ggml_hrx_qwen4_down(ctx, mt.down, n_ids, mt.es_down, mt.weights)) {
-        sc.pad = ggml_hrx_row_pad() & 7;
+        sc.pad = GGML_HRX_MOE_ROW_PAD;
     }
-    const int64_t       x_len   = (x->ne[0] + (sc.pad & 4 ? 64 : 0)) * x->ne[1] * ids->ne[1];
-    const int64_t       act_len = GGML_PAD((n_ff + (sc.pad & 1 ? 64 : 0)) * n_ids * ids->ne[1], 128);
+    const int64_t       x_len   = x->ne[0] * x->ne[1] * ids->ne[1];
+    const int64_t       act_len = GGML_PAD((n_ff + sc.pad) * n_ids * ids->ne[1], 128);
     // With the combine the down rows are f16, as the activations: each weighted route row is rounded to f16 before the sum, and
     // the combine reads half the bytes. gfx1151, Inkling 2 Mini, 4096 tokens (model graph, device timestamps): combine 903 us
     // against 1642 us, down 128-route kernel about -1 %.
-    const int64_t       dn_len  = mt.out != nullptr ? (n_embd + (sc.pad & 2 ? 64 : 0)) * n_ids * ids->ne[1] : 0;
-    if (prefill_gate && !(sc.pad & 4)) {
+    const int64_t       dn_len  = mt.out != nullptr ? (n_embd + sc.pad) * n_ids * ids->ne[1] : 0;
+    if (prefill_gate) {
         sc.staged = ggml_hrx_shared_cast(cgraph, i, true);
     }
     bool ok = ggml_hrx_mmid128_prepare(ctx, mt.gu, act_len + dn_len, sc) && sc.xh_off + x_len + act_len + dn_len < INT_MAX;
@@ -1571,7 +1499,7 @@ int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cg
                               mt.out != nullptr);
     if (ok && ggml_hrx_moe_deferred(ctx, i)) {
         ctx->moe_rows = dn_off;
-        ctx->moe_pitch = n_embd + (sc.pad & 2 ? 64 : 0);
+        ctx->moe_pitch = n_embd + sc.pad;
     } else if (ok && mt.out != nullptr) {
         ggml_hrx_kernel_desc desc;
         desc.file   = "matmul/mul_mat_id_wmma.loom";

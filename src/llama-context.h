@@ -167,7 +167,7 @@ struct llama_context {
     int encode(const llama_batch_ext & batch_inp);
     int decode(const llama_batch_ext & batch_inp, bool greedy = false);
     bool hrx_propose(llama_batch_ext & batch, llama_token * ids, bool deferred = false);
-    // LLAMA_HRX_SPEC_DEVICE: the drafts of a deferred hrx_propose stay on the device until the target verified them
+    // HRX: the drafts of a deferred hrx_propose stay on the device until the target verified them
     bool hrx_propose_finish(llama_token * ids);
     bool hrx_spec_link(llama_context & draft);
     void hrx_spec_arm() { spec_armed = spec_ids != nullptr; }
@@ -510,7 +510,6 @@ private:
         llama_token best[3] = {};
         llama_token candidates[3][10] = {};
         float scores[3][10] = {};
-        std::vector<float> rows;
     };
     draft_chain * chain = nullptr;
     draft_chain pending_chain;                      // the chain of a deferred hrx_propose, finished by hrx_propose_finish

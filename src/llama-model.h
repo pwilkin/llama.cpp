@@ -1097,6 +1097,9 @@ struct llama_model {
     virtual void prefetch_begin(std::unique_ptr<llama_model_prefetch> & /*state*/, const llama_batch & /*batch*/, uint32_t /*n_ubatch*/) const {}
     virtual void prefetch_end(llama_model_prefetch * /*state*/) const {}
 
+    // HRX: the graph of a 4-token verify batch can read its three drafts from a device tensor
+    virtual bool reads_device_drafts() const { return false; }
+
     // optional, runs after the scale pass
     virtual void post_arch_tensors(llama_model_loader &) {}
 

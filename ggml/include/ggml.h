@@ -1628,8 +1628,6 @@ extern "C" {
     #define GGML_MUL_MAT_HRX_ROUTER_SPLIT 14
 
     #define GGML_SET_ROWS_HRX_Q8_CACHE_PARAM 0
-    #define GGML_SET_ROWS_HRX_PACKED_V_MARKER 3
-    #define GGML_SET_ROWS_HRX_FUSED_V_MARKER 4
 
     GGML_API struct ggml_tensor * ggml_set_rows(
             struct ggml_context * ctx,

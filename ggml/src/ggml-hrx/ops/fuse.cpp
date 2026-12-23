@@ -15,7 +15,6 @@ struct ggml_hrx_fusion {
 // Tried in order. Put a fusion that covers a longer chain before one that covers a part of it.
 static const ggml_hrx_fusion ggml_hrx_fusions[] = {
     { { GGML_OP_CONCAT, GGML_OP_RMS_NORM }, "rms_norm_mix", ggml_hrx_fuse_rms_norm_mix },
-    { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_deferred_census", ggml_hrx_fuse_dsv4_hc_deferred_census },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_deferred", ggml_hrx_fuse_dsv4_hc_deferred },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_expert8", ggml_hrx_fuse_dsv4_hc_expert8 },
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_bf16", ggml_hrx_fuse_dsv4_hc_bf16 },
@@ -23,7 +22,6 @@ static const ggml_hrx_fusion ggml_hrx_fusions[] = {
     { { GGML_OP_DSV4_HC_POST }, "dsv4_hc_post_gate", ggml_hrx_fuse_dsv4_hc_post_gate },
     { { GGML_OP_MUL_MAT }, "dsv4_hc_q4_down_silu", ggml_hrx_fuse_dsv4_hc_q4_down_silu },
     { { GGML_OP_MUL_MAT }, "dsv4_hc_mix", ggml_hrx_fuse_dsv4_hc_mix },
-    { { GGML_OP_MUL_MAT }, "dsv4_hc_q8_decode_up", ggml_hrx_fuse_dsv4_hc_q8_decode_up },
     { { GGML_OP_MUL_MAT }, "dsv4_hc_q8_up", ggml_hrx_fuse_dsv4_hc_q8_up },
     { { GGML_OP_CONCAT }, "ple_conv_dilated", ggml_hrx_fuse_ple_conv_dilated },
     { { GGML_OP_CONCAT }, "ssm_conv_tail", ggml_hrx_fuse_ssm_conv_tail },
@@ -123,8 +121,7 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             break;
         }
     }
-    static const char * mode = std::getenv("GGML_HRX_HC_PP_BF16");
-    if (mode && mode[0] == '1' && mode[1] == 0) {
+    {
         p.hc_streams.assign(n, 0);
         int prev = -1;
         for (int i = 0; i < n; ++i) {
@@ -153,8 +150,7 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             }
         }
     }
-    static const char * sum = std::getenv("GGML_HRX_HC_SUM_EXPERTS");
-    if (sum && sum[0] == '1' && sum[1] == 0) {
+    {
         p.moe_sum.assign(n, 0);
         for (int i = 0; i < n; ++i) {
             if (p.fusion[i] < 0 || ggml_hrx_fusions[p.fusion[i]].fn != ggml_hrx_fuse_moe_glu) {
@@ -178,16 +174,14 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             }
         }
     }
-    static const char * gate = std::getenv("GGML_HRX_QSA_GATE_STORE");
-    if (gate && gate[0] == '1' && gate[1] == 0 && ggml_hrx_qsa_proj_on(ctx, 8)) {
+    if (ggml_hrx_qsa_proj_on(ctx)) {
         for (int i = 0; i < n; ++i) {
             if (p.fusion[i] >= 0 && ggml_hrx_fusions[p.fusion[i]].fn == ggml_hrx_fuse_attn_gate_sigmoid_mul) {
                 ggml_hrx_attn_gate_mark(ctx, cgraph, i, p.fa_gate);
             }
         }
     }
-    static const char * keep_v = std::getenv("GGML_HRX_QSA_KEEP_V");
-    if (keep_v && keep_v[0] == '1' && keep_v[1] == 0 && ggml_hrx_qsa_proj_on(ctx, 4)) {
+    if (ggml_hrx_qsa_proj_on(ctx)) {
         const ggml_tensor * v = nullptr; // V view of the last attention node while its packed rows are valid
         std::vector<const ggml_tensor *> appends;
         for (int i = 0; i < n; ++i) {
@@ -208,8 +202,7 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             }
         }
     }
-    static const char * gdn = std::getenv("GGML_HRX_GDN_PP_BF16");
-    if (gdn && gdn[0] == '1' && gdn[1] == 0) {
+    {
         p.gdn_packed.assign(n, 0);
         int panel = -1;
         for (int i = 0; i < n; ++i) {

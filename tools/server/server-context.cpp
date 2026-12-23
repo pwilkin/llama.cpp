@@ -4751,11 +4751,8 @@ private:
 
                     bool do_checkpoint = params_base.n_ctx_checkpoints > 0;
                     // Larger HRX prefill calls keep the 4096-token server's distance to the end of the prompt for checkpoints.
-                    static const bool wide = [] {
-                        const char * mode = std::getenv("GGML_HRX_ATTN_PP_BF16");
-                        const char * index = std::getenv("LLAMA_HRX_QSA_INDEX_CACHE");
-                        return mode && index && std::strcmp(mode, "wide") == 0 && std::strcmp(index, "wide") == 0;
-                    }();
+                    auto * dev = llama_model_n_devices(model_tgt) > 0 ? llama_model_get_device(model_tgt, 0) : nullptr;
+                    const bool wide = dev && std::strncmp(ggml_backend_dev_name(dev), "HRX", 3) == 0;
                     char arch[64];
                     const bool fixed = wide && do_checkpoint && slots.size() == 1 && n_batch == n_ubatch &&
                             n_ubatch >= 8192 && n_ubatch <= 16384 && n_ubatch % 4096 == 0 &&
@@ -5076,11 +5073,7 @@ private:
         // note: the sync is done here too, so that the wait is also covered by the yield
         int ret = 0;
         auto decode_type = LLAMA_PROCESS_TYPE_DECODE;
-        static const bool screen = [] {
-            const char * mode = std::getenv("GGML_HRX_HEAD_SCREEN");
-            return mode && std::strcmp(mode, "1") == 0;
-        }();
-        if (screen && has_output && slots.size() == 1 && slots.front().state == SLOT_STATE_GENERATING && slots.front().task &&
+        if (has_output && slots.size() == 1 && slots.front().state == SLOT_STATE_GENERATING && slots.front().task &&
                 slots.front().task->type == SERVER_TASK_TYPE_COMPLETION && slots.front().task->need_sampling()) {
             const auto & s = slots.front().task->params.sampling;
             static const auto defaults = common_params_sampling{}.samplers;
@@ -5158,7 +5151,7 @@ private:
         //       for now, always re-evaluate for simplicity
         //       ref: https://github.com/ggml-org/llama.cpp/pull/22728#issuecomment-4400925384
         if (spec) {
-            // LLAMA_HRX_SPEC_DEVICE: the target read the drafts on the device; the batch, the slot and the KV cells
+            // HRX: the target read the drafts on the device; the batch, the slot and the KV cells
             // held placeholders until now
             for (auto & slot : slots) {
                 llama_tokens ids;

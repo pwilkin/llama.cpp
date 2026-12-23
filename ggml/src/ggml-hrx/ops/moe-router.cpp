@@ -178,8 +178,7 @@ int ggml_hrx_fuse_moe_router(ggml_backend_hrx_context * ctx, const ggml_cgraph *
         { "ggml.router.per_lane", std::to_string((n_expert + 63) / 64) },
         { "ggml.router.scale", mt.scale != nullptr ? "1" : "0" },
     };
-    static const char * reg = std::getenv("GGML_HRX_ROUTER_REG");
-    const bool direct = reg && std::strcmp(reg, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
+    const bool direct = std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
                         n_expert == 256 && mt.n_used == 8 && ggml_is_contiguous(mt.logits);
     desc.config.push_back({ "ggml.router.direct", direct ? "1" : "0" });
     ggml_hrx_kernel * kernel = ggml_hrx_get_kernel(ctx->device, desc);

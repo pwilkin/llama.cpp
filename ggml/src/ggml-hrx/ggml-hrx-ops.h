@@ -82,22 +82,18 @@ bool ggml_hrx_op_sum(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
 // ops/dsv4-hc.cpp: DSV4_HC_PRE, DSV4_HC_POST and DSV4_HC_COMB with 4 streams.
 bool ggml_hrx_supports_dsv4_hc(const ggml_hrx_device_context * dev, const ggml_tensor * op);
 bool ggml_hrx_op_dsv4_hc(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
-void ggml_hrx_dsv4_hc_post_norm_alloc_deps(ggml_cgraph * g, ggml_backend_graph_optimize_params * params);
 // SCALE + SIGMOID + SCALE of the post weights, absorbed into DSV4_HC_POST.
 int  ggml_hrx_fuse_dsv4_hc_post_gate(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 // DSV4_HC_POST + RMS_NORM + MUL with gamma as one dispatch (the weight chain too if there is one).
 int  ggml_hrx_fuse_dsv4_hc_expert8(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
-int  ggml_hrx_fuse_dsv4_hc_deferred_census(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_dsv4_hc_post_norm(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
-// GGML_HRX_HC_DEC_BF16=1 selects BF16 activations for a Qwen4 POST to PRE chain.
+// BF16 activations for a Qwen4 POST to PRE decode chain.
 int  ggml_hrx_fuse_dsv4_hc_bf16(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
 // Quantized HC down matvec with SCALE and SILU in the split reduce. Up and PRE stay normal nodes.
 int  ggml_hrx_fuse_dsv4_hc_q4_down_silu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 // The decode hc mix (at most 8 tokens): MUL_MAT inject + MUL_MAT down + SCALE + SILU + MUL_MAT up + DSV4_HC_PRE as two dispatches.
 int  ggml_hrx_fuse_dsv4_hc_mix(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
-int  ggml_hrx_fuse_dsv4_hc_q8_decode_up(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
-void ggml_hrx_hc_q8_decode_up_alloc_deps(const ggml_hrx_device_context * dev, ggml_cgraph * g, ggml_backend_graph_optimize_params * params);
 int  ggml_hrx_fuse_dsv4_hc_q8_up(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 bool ggml_hrx_hc_q8_up_mat_ok(const ggml_hrx_device_context * dev, const ggml_tensor * node);
 // Lanes of ggml_mul_mat_vec_f for each row, from K (the sums of a row depend on it).
@@ -147,7 +143,7 @@ struct ggml_hrx_qsa_norm_rotate {
     std::array<int64_t, 11> params; // eps, the rope floats as bits, the position sections
 };
 bool ggml_hrx_qsa_norm_rotate_match(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, ggml_hrx_qsa_norm_rotate & mt);
-bool ggml_hrx_qsa_proj_on(const ggml_backend_hrx_context * ctx, int part);
+bool ggml_hrx_qsa_proj_on(const ggml_backend_hrx_context * ctx);
 ggml_hrx_kernel * ggml_hrx_qsa_proj_out_kernel(ggml_backend_hrx_context * ctx);
 // A strip of the sparse attention that applies the output gate itself: its rows go to rows first.. of the shared stage.
 struct ggml_hrx_fa_gate {

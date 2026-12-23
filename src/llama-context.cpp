@@ -426,11 +426,14 @@ llama_context::llama_context(
     if (const char * env = getenv("LLAMA_GDN_NORM_F16")) {
         cparams.fused_gdn_norm_f16 = atoi(env) != 0;
     }
-    // LLAMA_HRX_GDN_NORM_F16_MIN=N: the f16 GDN output norm only from N tokens per sequence. HRX takes a Q8_0 x f16 GEMM from 256
-    // columns, so with the default 32 its probe falls to the CPU and the norm stays f32 for every ubatch.
+    // the f16 GDN output norm only from this many tokens per sequence. HRX takes a Q8_0 x f16 GEMM from 256 columns, so
+    // with 32 its probe falls to the CPU and the norm stays f32 for every ubatch.
     cparams.gdn_norm_f16_min = 32;
-    if (const char * env = getenv("LLAMA_HRX_GDN_NORM_F16_MIN")) {
-        cparams.gdn_norm_f16_min = std::max(1, atoi(env));
+    if (model.n_devices() > 0) {
+        auto * reg = ggml_backend_dev_backend_reg(model.devices[0].dev);
+        if (reg && std::strcmp(ggml_backend_reg_name(reg), "HRX") == 0) {
+            cparams.gdn_norm_f16_min = 256;
+        }
     }
 
     // only the indexer models build this mask, skip the probe for the others
@@ -727,17 +730,12 @@ llama_context::llama_context(
         cparams.pipeline_parallel = pipeline_parallel;
 
         const bool is_draft = cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP;
-        const char * verifier_cache = std::getenv(is_draft ? "LLAMA_HRX_MTP_DRAFT_CACHE" : "LLAMA_HRX_MTP_VERIFY_CACHE");
-        if (verifier_cache && std::strcmp(verifier_cache, "1") == 0 &&
-            !graph_reuse_disable && model.arch == LLM_ARCH_QWEN4EXP && model.n_devices() == 1 &&
+        if (!graph_reuse_disable && model.arch == LLM_ARCH_QWEN4EXP && model.n_devices() == 1 &&
             cparams.n_seq_max == 1 && (cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT || is_draft) &&
             cparams.offload_kqv && !pipeline_parallel && cparams.moe_cache_size == 0 && !model.no_alloc()) {
             auto * reg = ggml_backend_dev_backend_reg(model.devices[0].dev);
             verifier_graphs_enabled = reg && std::strcmp(ggml_backend_reg_name(reg), "HRX") == 0;
-            const char * readback = std::getenv("LLAMA_HRX_MTP_READBACK");
-            const char * feedback = std::getenv("LLAMA_HRX_MTP_CHAIN");
-            if (is_draft && verifier_graphs_enabled && feedback && std::strcmp(feedback, "1") == 0 &&
-                !cparams.cb_eval && ggml_backend_get_device(backend_ptrs.front()) == model.devices[0].dev) {
+            if (is_draft && verifier_graphs_enabled && !cparams.cb_eval && ggml_backend_get_device(backend_ptrs.front()) == model.devices[0].dev) {
                 using reserve_fn = bool (*)(ggml_backend_t, size_t);
                 auto reserve = reinterpret_cast<reserve_fn>(ggml_backend_reg_get_proc_address(reg, "ggml_backend_hrx_reserve_readback"));
                 // Reserve three padded sets of candidate IDs, scores, best ID and optional audited hidden rows.
@@ -745,7 +743,7 @@ llama_context::llama_context(
                     cparams.mtp_feedback = backend_ptrs.front();
                 }
             }
-            cparams.mtp_readback = verifier_graphs_enabled && !is_draft && readback && std::strcmp(readback, "1") == 0;
+            cparams.mtp_readback = verifier_graphs_enabled && !is_draft;
             if (cparams.mtp_readback && ggml_backend_get_device(backend_ptrs.front()) == model.devices[0].dev) {
                 // The rows, IDs and scores of a verification: the copy through the staging of the runtime takes 0.7 ms.
                 using reserve_fn = bool (*)(ggml_backend_t, size_t);
@@ -766,11 +764,8 @@ llama_context::llama_context(
 
         // the draft vocabulary subset belongs to this context; contexts that ask for the same N share one copy
         if (cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP && params.mtp_draft_vocab > 0) {
-            const auto * head_ctx = cparams.ctx_other;
-            const char * compact = std::getenv("LLAMA_HRX_MTP_COMPACT_Q4");
-            if (compact != nullptr && std::strcmp(compact, "1") == 0) {
-                head_ctx = params.ctx_other;
-            }
+            // the target model, not only cparams.ctx_other: the HRX compact head reads the target's LM head
+            const auto * head_ctx = params.ctx_other;
             mtp_draft = model.mtp_draft_vocab_get(params.mtp_draft_vocab, head_ctx ? &head_ctx->get_model() : nullptr);
             if (mtp_draft) {
                 cparams.mtp_draft_vocab = mtp_draft->n_keep;
@@ -2727,9 +2722,8 @@ static void pack_head_row(const float * x, uint8_t * row) {
 
 void llama_context::init_head_screen() {
     head_screen_checked = true;
-    const char * mode = std::getenv("GGML_HRX_HEAD_SCREEN");
     const auto * w = model.output;
-    if (!mode || strcmp(mode, "1") != 0 || model.arch != LLM_ARCH_QWEN4EXP || cparams.ctx_type != LLAMA_CONTEXT_TYPE_DEFAULT ||
+    if (model.arch != LLM_ARCH_QWEN4EXP || cparams.ctx_type != LLAMA_CONTEXT_TYPE_DEFAULT ||
         !w || !w->buffer || model.output_s || w->type != GGML_TYPE_Q6_K || !ggml_is_matrix(w) ||
         w->ne[0] != 2048 || w->ne[1] != 248320 || !ggml_is_contiguous(w)) {
         return;
@@ -6306,17 +6300,6 @@ void llama_opt_epoch(
         callback_eval);
 }
 
-void llama_hrx_trace_step(int step, llama_token id, const float * row, size_t width) {
-    if (!row || !std::getenv("LLAMA_HRX_CHAIN_TRACE")) {
-        return;
-    }
-    uint64_t hash = 14695981039346656037ULL;
-    for (size_t j = 0; j < width*sizeof(float); ++j) {
-        hash = (hash ^ reinterpret_cast<const unsigned char *>(row)[j])*1099511628211ULL;
-    }
-    fprintf(stderr, "proposal %d %d %016llx\n", step, id, (unsigned long long) hash);
-}
-
 bool llama_context::hrx_propose(llama_batch_ext & batch, llama_token * ids, bool deferred) {
     if (deferred && (pending_deferred || !spec_dst[0] || !spec_dst_backend)) {
         return false;
@@ -6330,25 +6313,16 @@ bool llama_context::hrx_propose(llama_batch_ext & batch, llama_token * ids, bool
     draft_chain local;
     draft_chain & staged = deferred ? pending_chain : local;
     staged = draft_chain();
-    const size_t width = model.hparams.n_embd_out();
-    if (std::getenv("LLAMA_HRX_CHAIN_TRACE")) {
-        staged.rows.resize(3*width);
-    }
     chain = &staged;
     const llama_pos start = batch.tokens[0].pos[0];
     for (; staged.step < 3; ++staged.step) {
         batch.tokens[0].pos[0] = start + staged.step;
-        const int64_t before = ggml_time_us();
         if (decode(batch) != 0) {
             break;
         }
         if (deferred) {
             // the target reads the draft from spec_ids on the same stream
             ggml_backend_tensor_copy_async(cparams.mtp_feedback, cparams.mtp_feedback, staged.results[staged.step]->draft_id, spec_dst[staged.step]);
-        }
-        if (!staged.rows.empty()) {
-            fprintf(stderr, "chain step %d host %lld splits %d\n", staged.step, (long long)(ggml_time_us()-before),
-                    ggml_backend_sched_get_n_splits(sched.get()));
         }
     }
     // All three results remain allocated until the chain finishes.
@@ -6358,9 +6332,6 @@ bool llama_context::hrx_propose(llama_batch_ext & batch, llama_token * ids, bool
         ggml_backend_tensor_get_async(backend, res->draft_id, &staged.best[i], 0, sizeof(llama_token));
         ggml_backend_tensor_get_async(backend, res->t_sampled_logits[0], staged.scores[i], 0, sizeof(staged.scores[i]));
         ggml_backend_tensor_get_async(backend, res->t_candidates[0], staged.candidates[i], 0, sizeof(staged.candidates[i]));
-        if (!staged.rows.empty()) {
-            ggml_backend_tensor_get_async(backend, res->t_h_nextn, staged.rows.data() + i*width, 0, width*sizeof(float));
-        }
     }
     if (deferred) {
         chain = nullptr;
@@ -6390,9 +6361,6 @@ bool llama_context::hrx_propose(llama_batch_ext & batch, llama_token * ids, bool
             ok = std::isfinite(scores[j]) && (j == best || scores[j] < scores[best]);
         }
     }
-    if (!staged.rows.empty() && std::strcmp(std::getenv("LLAMA_HRX_CHAIN_TRACE"), "replay") == 0) {
-        ok = false;
-    }
     if (!ok) {
         fprintf(stderr, "draft chain replay after %d steps\n", staged.step);
         GGML_ASSERT(memory->seq_rm(0, start, -1));
@@ -6400,11 +6368,6 @@ bool llama_context::hrx_propose(llama_batch_ext & batch, llama_token * ids, bool
             cparams.mtp_feedback = nullptr;
         }
         return false;
-    }
-    if (!staged.rows.empty()) {
-        for (int i = 0; i < 3; ++i) {
-            llama_hrx_trace_step(i, ids[i], staged.rows.data() + i*width, width);
-        }
     }
     return true;
 }
@@ -6434,16 +6397,11 @@ bool llama_context::hrx_propose_finish(llama_token * ids) {
     if (!ok) {
         fprintf(stderr, "deferred draft chain failed its checks at pos %d, kept the verified drafts\n", (int) pending_start);
     }
-    if (!staged.rows.empty()) {
-        for (int i = 0; i < 3; ++i) {
-            llama_hrx_trace_step(i, ids[i], staged.rows.data() + i*model.hparams.n_embd_out(), model.hparams.n_embd_out());
-        }
-    }
     return true;
 }
 
 bool llama_context::hrx_spec_link(llama_context & draft) {
-    if (!draft.cparams.mtp_feedback || model.devices.empty()) {
+    if (!draft.cparams.mtp_feedback || model.devices.empty() || cparams.n_ubatch < 4 || !model.reads_device_drafts()) {
         return false;
     }
     ggml_backend_dev_t dev = model.devices[0].dev;

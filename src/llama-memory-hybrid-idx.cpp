@@ -136,10 +136,8 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
     if (!mem_idx || !offload || n_swa != 0) { return; }
     qsa_prefix = qsa_prefix_state(kv_size);
     const int layers = model.hparams.n_layer_all;
-    const char * hrx_cache = std::getenv("LLAMA_HRX_QSA_INDEX_CACHE");
-    const bool hrx_wide = hrx_cache && std::strcmp(hrx_cache, "wide") == 0;
     if (!no_alloc && model.arch == LLM_ARCH_QWEN4EXP && type_k == GGML_TYPE_F16 && type_v == GGML_TYPE_F16 &&
-        n_seq_max == 1 && (hrx_wide || (hrx_cache && std::strcmp(hrx_cache, "1") == 0))) {
+        n_seq_max == 1) {
         bool any = false;
         bool all = true;
         for (int il = 0; il < layers; ++il) {
@@ -153,7 +151,6 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
                   std::strstr(ggml_backend_dev_name(dev), "+XDNA") == nullptr;
         }
         qsa_hrx_cache = any && all;
-        qsa_hrx_wide = qsa_hrx_cache && hrx_wide;
     }
     qsa_keys.resize(layers, nullptr); qsa_ready.resize(layers, 0);
     std::map<ggml_backend_buffer_type_t, ggml_context_ptr> contexts;
@@ -183,10 +180,9 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
 }
 
 llama_memory_context_ptr llama_memory_hybrid_idx::init_batch(llama_batch_allocr & balloc, uint32_t n_ubatch, bool embd_all) {
-    static const char * mode = std::getenv("GGML_HRX_ATTN_PP_BF16");
     const auto & batch = balloc.get_batch();
-    const bool wide = qsa_hrx_wide && !embd_all && batch.token && n_ubatch >= 8192 && n_ubatch <= 16384 &&
-            get_mem_recr()->n_rs_seq < 4095 && mode && std::strcmp(mode, "wide") == 0;
+    const bool wide = qsa_hrx_cache && !embd_all && batch.token && n_ubatch >= 8192 && n_ubatch <= 16384 &&
+            get_mem_recr()->n_rs_seq < 4095;
     bool aligned = false;
     if (wide && batch.n_tokens > 4096 && batch.pos && qsa_hrx_prefill_start(batch.pos[0])) {
         const auto seq = batch.seq_id[0][0];
@@ -564,8 +560,7 @@ bool llama_memory_hybrid_idx::set_input_qsa_prefix(
     if ((int64_t) cells.get_used() != L) {
         return false;
     }
-    static const char * linear = std::getenv("LLAMA_HRX_QSA_LINEAR");
-    if (qsa_hrx_cache && r == 4 && n_tokens <= 4 && linear && std::strcmp(linear, "1") == 0 &&
+    if (qsa_hrx_cache && r == 4 && n_tokens <= 4 &&
             qsa_prefix.fill_linear_qsa(n_kv, n_blocks, (int32_t *) cell_blk->data, (int32_t *) blk_cells->data,
                 (int32_t *) blk_pos->data, (float *) bias->data)) {
         return true;
@@ -1950,7 +1945,7 @@ bool llama_memory_hybrid_idx::qsa_fast(int il, const llama_ubatch & u) const {
 
 bool llama_memory_hybrid_idx::qsa_fast_fits(int il, uint32_t n_tokens) const {
     static const int max_tokens = getenv("QSA_FAST_MAX") ? atoi(getenv("QSA_FAST_MAX")) : 512;
-    if (qsa_hrx_wide) {
+    if (qsa_hrx_cache) {
         return n_tokens <= 32768 && qsa_keys.at(il);
     }
     return int(n_tokens) <= max_tokens && n_tokens <= 512 && qsa_keys.at(il);
@@ -1970,11 +1965,6 @@ void llama_memory_hybrid_idx::qsa_fill_updates(ggml_tensor * members, ggml_tenso
     // the complete blocks the ubatch's ranks [begin, end) touch (for an image-free prefix: begin/4 .. (end+3)/4)
     const auto & br = qsa_prefix.blk_rank;
     const int count = rows->ne[0], complete = (int) qsa_prefix.complete();
-    static const char * trace = std::getenv("LLAMA_HRX_QSA_INDEX_CACHE_TRACE");
-    if (qsa_hrx_cache && trace && std::strcmp(trace, "1") == 0) {
-        LLAMA_LOG_INFO("%s: hrx-index-cache tokens=%d pooled=%d complete=%d\n",
-            __func__, qsa_prefix.end - qsa_prefix.begin, count, complete);
-    }
     const int first = std::upper_bound(br.begin(), br.end(), qsa_prefix.begin - 4) - br.begin();
     const int last  = std::lower_bound(br.begin(), br.end(), qsa_prefix.end) - br.begin();
     GGML_ASSERT(last-first < count && complete >= count - 1);

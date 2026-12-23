@@ -35,10 +35,8 @@ static bool ggml_hrx_top_k_dispatch(ggml_backend_hrx_context * ctx, bool in_pair
     ggml_hrx_kernel_desc desc;
     desc.file   = "sort/top_k_f32.loom";
     desc.symbol = "ggml_top_k_f32";
-    static const char * weight4 = std::getenv("GGML_HRX_QSA_TOP_K_WEIGHT4");
-    static const char * decode = std::getenv("GGML_HRX_QSA_TOP_K_DECODE");
-    const bool narrow = rows >= 1 && rows <= 4 && decode && std::strcmp(decode, "1") == 0;
-    if (weight4 && std::strcmp(weight4, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
+    const bool narrow = rows >= 1 && rows <= 4;
+    if (std::strcmp(ctx->device->arch->name, "gfx1151") == 0 &&
         !in_pairs && !out_pairs && !lds && wg == 1024 && chunks == 1 && chunk == ne0 && k == 2051 &&
         ne0 >= 8192 && ne0 <= 65536 && ne0 % 256 == 0 && (narrow || (rows >= 128 && rows <= 512)) &&
         ggml_is_matrix(src) && ggml_is_matrix(dst) && ggml_is_contiguous(src) && ggml_is_contiguous(dst) &&
@@ -239,16 +237,13 @@ bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tens
     ggml_hrx_kernel_desc desc;
     desc.file = "sort/qsa_rank_bitmap.loom";
     desc.symbol = "ggml_qsa_rank_bitmap";
-    static const char * sample = std::getenv("GGML_HRX_QSA_RANK_SAMPLE");
     // On gfx1151, 512 rows at 32768 cells took 159 us vs 433 us with map and mask reads.
-    static const char * mode = std::getenv("GGML_HRX_QSA_RANK_PREFIX");
     const int64_t first = node->op_params[GGML_HRX_QSA_RANK_FIRST];
     const int64_t end = node->op_params[GGML_HRX_QSA_RANK_END];
-    const bool linear = mode && std::strcmp(mode, "1") == 0 && node->op_params[rank_bitmap_visible_slot] &&
+    const bool linear = node->op_params[rank_bitmap_visible_slot] &&
             bias && cells >= 8192 && score->ne[0]*4 == cells &&
             first > 0 && first + score->ne[1] - 1 <= end && end <= cells;
-    static const char * blocks = std::getenv("GGML_HRX_QSA_RANK_LINEAR");
-    if (linear && blocks && std::strcmp(blocks, "1") == 0) {
+    if (linear) {
         desc.file = "sort/qsa_rank_linear.loom";
         desc.symbol = "ggml_qsa_rank_linear";
         desc.config = { { "ggml.qsa_rank.groups", std::to_string(cap) } };
@@ -259,14 +254,13 @@ bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tens
         }
     }
     // On gfx1151 at 33024 cells, one decode row took 14 us with 1024 threads vs 20 us with 512 and sampling.
-    static const char * wide = std::getenv("GGML_HRX_QSA_RANK_WIDE");
-    const bool decode = score->ne[1] <= 4 && cells >= 8192 && wide && std::strcmp(wide, "1") == 0;
+    const bool decode = score->ne[1] <= 4 && cells >= 8192;
     desc.config = {
         { "ggml.qsa_rank.bias", bias ? "1" : "0" },
         { "ggml.qsa_rank.groups", std::to_string(cap) },
         { "ggml.qsa_rank.wg", decode ? "1024" : cells <= 16384 ? "256" : "512" },
         { "ggml.qsa_rank.visible", linear ? "2" : node->op_params[rank_bitmap_visible_slot] ? "1" : "0" },
-        { "ggml.qsa_rank.sample", !decode && cells >= 8192 && sample && std::strcmp(sample, "1") == 0 ? "1" : "0" },
+        { "ggml.qsa_rank.sample", !decode && cells >= 8192 ? "1" : "0" },
     };
     return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { score->ne[1] },
         { cells, score->ne[0], ggml_nelements(score), ggml_nelements(mask), ggml_nelements(node), linear ? first : 0, linear ? end/4 : 0 },

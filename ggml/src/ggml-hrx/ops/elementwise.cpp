@@ -241,13 +241,9 @@ static bool ggml_hrx_attn_gate_match_at(const ggml_cgraph * g, int i, std::vecto
 
 static ggml_hrx_kernel * ggml_hrx_attn_proj(ggml_backend_hrx_context * ctx, const ggml_cgraph * g,
                                             const ggml_hrx_attn_gate_match & mt, int & next) {
-    static const char * mode = std::getenv("GGML_HRX_ATTN_PP_BF16");
-    // gfx1151 gate + Q8 output projection: K64 cut time at 2048 and 4096 tokens but lost at 1024.
-    // Keep the 4096-token BF16 projection when the prompt combines whole 4096-token chunks.
-    static const bool wide = mode && std::strcmp(mode, "wide") == 0;
-    const bool whole = wide && mt.n > 4096 && mt.n <= 16384 && (mt.n % 4096 == 0 || mt.n % 4096 >= 256);
-    if (!mode || (!wide && std::strcmp(mode, "1")) || (mt.n != 2048 && mt.n != 4096 && !whole) || mt.e != 4096 ||
-        ctx->npu || std::strcmp(ctx->device->arch->name, "gfx1151") || !ggml_hrx_only_used_by(g, mt.y, 1) ||
+    // gfx1151 gate + Q8 output projection: one step cut time at 2048 and 4096 tokens but lost at 1024.
+    const bool whole = mt.n > 4096 && mt.n <= 16384 && (mt.n % 4096 == 0 || mt.n % 4096 >= 256);
+    if ((mt.n != 2048 && mt.n != 4096 && !whole) || mt.e != 4096 || !ggml_hrx_qsa_proj_on(ctx) || !ggml_hrx_only_used_by(g, mt.y, 1) ||
         (mt.y->flags & GGML_TENSOR_FLAG_INPUT) || mt.y->view_src ||
         !ggml_is_contiguous(mt.y)) {
         return nullptr;
@@ -262,16 +258,7 @@ static ggml_hrx_kernel * ggml_hrx_attn_proj(ggml_backend_hrx_context * ctx, cons
         ggml_hrx_offset(mm) % 16) {
         return nullptr;
     }
-    if (ggml_hrx_qsa_proj_on(ctx, 8)) {
-        return ggml_hrx_qsa_proj_out_kernel(ctx);
-    }
-    ggml_hrx_kernel_desc desc;
-    desc.file = "matmul/mul_mat_q8_staged.loom";
-    desc.symbol = "ggml_mul_mat_q8_bf16_k64";
-    desc.libs = { "motifs/common.loom", "motifs/float.loom", "motifs/q8_0.loom", "matmul/lib/mm_core.loom",
-                  "matmul/lib/mm_wmma.loom", "motifs/wmma.loom",
-                  "matmul/lib/q8_bf16_k64.loom" };
-    return ggml_hrx_get_kernel(ctx->device, desc);
+    return ggml_hrx_qsa_proj_out_kernel(ctx);
 }
 
 // A 16k Qwen4 prefill on gfx1151 spends 47 ms joining the 4096-row attention outputs.
@@ -309,7 +296,7 @@ static bool ggml_hrx_attn_gate_strips(const ggml_cgraph * g, const ggml_tensor *
 
 // Rows of 8192 bytes share cache sets. gfx1151: the output projection reads them faster with a gap of 128 bytes.
 static int64_t ggml_hrx_attn_stage_pitch(const ggml_backend_hrx_context * ctx, int64_t e) {
-    return ggml_hrx_qsa_proj_on(ctx, 8) ? e + 64 : e;
+    return ggml_hrx_qsa_proj_on(ctx) ? e + 64 : e;
 }
 
 const ggml_tensor * ggml_hrx_attn_out_stage(ggml_backend_hrx_context * ctx, int64_t tokens) {
@@ -330,7 +317,7 @@ static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hr
     if (mt.n > 1) {
         desc.config.push_back({ "ggml.gate.bf16", stage ? "1" : "0" });
     }
-    const bool tiles256 = proj && ggml_hrx_qsa_proj_on(ctx, 8);
+    const bool tiles256 = proj && ggml_hrx_qsa_proj_on(ctx);
     const int64_t pitch = proj ? ggml_hrx_attn_stage_pitch(ctx, mt.e) : mt.y_s1;
     const std::vector<const ggml_tensor *> writes = { mm ? mm : mt.y };
     ctx->dispatch_writes = &writes;
@@ -378,8 +365,7 @@ int ggml_hrx_fuse_attn_gate_fa_reduce(ggml_backend_hrx_context * ctx, const ggml
                                       std::vector<int> * absorbed) {
     std::vector<int>     own;
     ggml_hrx_attn_gate_match mt;
-    const char * mode = std::getenv("GGML_HRX_QSA_REDUCE");
-    const bool rows = mode && std::strcmp(mode, "1") == 0 && std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
+    const bool rows = std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
     if (!ggml_hrx_attn_gate_match_at(cgraph, i, own, mt, rows) || mt.n > 4 ||
         (mt.n > 1 && (mt.gate_s2 != 2 * mt.e || ggml_hrx_overlap(mt.x, mt.y)))) {
         return -1;
@@ -472,12 +458,11 @@ void ggml_hrx_attn_gate_mark(ggml_backend_hrx_context * ctx, const ggml_cgraph *
 
 int ggml_hrx_fuse_attn_gate_sigmoid_mul(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i,
                                         std::vector<int> * absorbed) {
-    // GGML_HRX_ATTN_GATE_ROWS=1: also the prefill gate of many tokens, which drops the CONT of the gate view
+    // The prefill gate of many tokens drops the CONT of the gate view.
     // gfx1151, Qwen4-35B-A3B 4096 x [256,16] gate (model dispatch profile, 2026-12-12): 1.23 ms against 2.0 ms for CONT + SIGMOID/MUL
-    static const bool rows = [] { const char * e = std::getenv("GGML_HRX_ATTN_GATE_ROWS"); return e && std::strcmp(e, "1") == 0; }();
     std::vector<int>     own;
     ggml_hrx_attn_gate_match mt;
-    if (!ggml_hrx_attn_gate_match_at(cgraph, i, own, mt, rows)) {
+    if (!ggml_hrx_attn_gate_match_at(cgraph, i, own, mt, true)) {
         return -1;
     }
     int next = -1;

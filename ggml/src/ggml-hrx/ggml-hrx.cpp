@@ -789,12 +789,6 @@ static void ggml_backend_hrx_free(ggml_backend_t backend) {
     GGML_LOG_DEBUG("%s: graphs: %" PRId64 " replayed, %" PRId64 " recorded, %" PRId64 " run directly\n", ctx->name.c_str(),
                    ctx->n_replayed, ctx->n_recorded, ctx->n_direct);
     {
-        std::lock_guard<std::mutex> lock(ctx->device->shared_stream_mutex);
-        if (ctx->stream == ctx->device->shared_stream && --ctx->device->shared_users == 0) {
-            ctx->device->shared_stream = nullptr;
-        }
-    }
-    {
         std::lock_guard<std::mutex> lock(ctx->device->buffer_mutex);
         ctx->device->graph_points.erase(ctx->stream);
     }
@@ -898,7 +892,7 @@ static void ggml_backend_hrx_get_tensor_async(ggml_backend_t backend, const ggml
     }
 }
 
-// Device to device on one HRX stream (GGML_HRX_SHARED_STREAM=1): the copy is ordered after the source's work.
+// Device to device on one HRX stream: the copy is ordered after the source's work.
 static bool ggml_backend_hrx_cpy_tensor_async(ggml_backend_t backend_src, ggml_backend_t backend_dst, const ggml_tensor * src,
                                               ggml_tensor * dst) {
     if (!ggml_backend_is_hrx(backend_src) || !ggml_backend_is_hrx(backend_dst)) {
@@ -1322,9 +1316,6 @@ static enum ggml_status ggml_backend_hrx_graph_compute(ggml_backend_t backend, g
                 }
             }
             if (replay) {
-                if (!g.snapshots.empty() && std::getenv("GGML_HRX_ROLLBACK_TRACE")) {
-                    fprintf(stderr, "replay row=%d layers=%zu\n", g.snapshots[0]->input, g.snapshots.size());
-                }
                 for (auto & state : g.snapshots) {
                     state->mark(ctx->stream);
                 }
@@ -1360,11 +1351,9 @@ static void ggml_backend_hrx_graph_optimize(ggml_backend_t backend, ggml_cgraph 
     ggml_hrx_moe_router_alloc_deps(cgraph, params);
     auto * ctx = (ggml_backend_hrx_context *) backend->context;
     if (ctx->npu == nullptr) {
-        ggml_hrx_hc_q8_decode_up_alloc_deps(ctx->device, cgraph, params);
         ggml_hrx_qsa_expand_alloc_deps(ctx->device, cgraph, params);
         if (std::strcmp(ctx->device->arch->name, "gfx1151") == 0) {
             ggml_hrx_moe_swiglu_alloc_deps(ctx, cgraph, params);
-            ggml_hrx_dsv4_hc_post_norm_alloc_deps(cgraph, params);
         }
     }
 }
@@ -1430,22 +1419,7 @@ static ggml_backend_t ggml_backend_hrx_device_init_backend(ggml_backend_dev_t de
     ggml_hrx_device_context * dev_ctx = ggml_hrx_dev_ctx(dev);
 
     hrx_stream_t stream = nullptr;
-    static const bool shared = [] {
-        const char * mode = std::getenv("GGML_HRX_SHARED_STREAM");
-        return mode && std::strcmp(mode, "1") == 0;
-    }();
-    if (shared) {
-        std::lock_guard<std::mutex> lock(dev_ctx->shared_stream_mutex);
-        if (dev_ctx->shared_users == 0) {
-            if (!GGML_HRX_CHECK(hrx_stream_create(dev_ctx->stream_queue, 0, &dev_ctx->shared_stream))) {
-                return nullptr;
-            }
-        } else {
-            hrx_stream_retain(dev_ctx->shared_stream);
-        }
-        dev_ctx->shared_users++;
-        stream = dev_ctx->shared_stream;
-    } else if (!GGML_HRX_CHECK(hrx_stream_create(dev_ctx->stream_queue, 0, &stream))) {
+    if (!GGML_HRX_CHECK(hrx_stream_create(dev_ctx->stream_queue, 0, &stream))) {
         return nullptr;
     }
     auto * ctx   = new ggml_backend_hrx_context;
@@ -1819,45 +1793,6 @@ static bool ggml_backend_hrx_set_relative_positions(ggml_tensor * dst, const int
            GGML_HRX_CHECK(hrx_stream_barrier(upload.stream, nullptr));
 }
 
-static bool ggml_backend_hrx_qsa_value_cache_available(ggml_backend_dev_t dev) {
-    const auto * ctx = ggml_hrx_dev_ctx(dev);
-    return ctx->arch->wave64 && std::strcmp(ctx->arch->name, "gfx1151") == 0;
-}
-
-static bool ggml_backend_hrx_qsa_value_cache_sync(ggml_tensor * dst, uint32_t first, uint32_t last, bool clear) {
-    auto * buffer = ggml_hrx_tensor_buffer(dst);
-    auto * dev = static_cast<ggml_hrx_buffer_context *>(buffer->context)->dev;
-    const auto packed = std::min<int64_t>(65536, dst->ne[1] / 2);
-    const auto canonical = dst->ne[1] - packed;
-    if (dst->type != GGML_TYPE_F16 || dst->ne[0] != 512 || dst->ne[2] != 1 || dst->ne[3] != 1 ||
-        canonical < 2048 || canonical > 131072 || canonical % 256 || packed % 256 ||
-        packed < 2048 || first > last || last > canonical || !ggml_is_contiguous(dst)) {
-        return false;
-    }
-    if (!clear) {
-        last = std::min<uint32_t>(last, packed);
-    }
-    if (first >= last) {
-        return true;
-    }
-    ggml_hrx_kernel_desc desc;
-    desc.file = "rows/qsa_v_cache_sync.loom";
-    desc.symbol = "ggml_qsa_v_cache_sync";
-    auto * kernel = ggml_hrx_get_kernel(dev, desc);
-    if (!kernel) {
-        return false;
-    }
-    ggml_hrx_weight_changed(buffer);
-    std::lock_guard<std::mutex> lock(dev->buffer_mutex);
-    ggml_backend_hrx_context upload;
-    upload.device = dev;
-    upload.stream = dev->buffer_stream;
-    dev->upload_pending = true;
-    return GGML_HRX_CHECK(hrx_stream_barrier(upload.stream, nullptr)) &&
-           ggml_hrx_dispatch(&upload, kernel, { last - first }, { first, canonical, packed, clear }, { dst }) &&
-           GGML_HRX_CHECK(hrx_stream_barrier(upload.stream, nullptr));
-}
-
 static ggml_backend_dev_t ggml_backend_hrx_npu_device();
 
 static ggml_backend_feature * ggml_backend_hrx_get_features(ggml_backend_reg_t) {
@@ -1961,7 +1896,6 @@ static bool ggml_hrx_gdn_rollback(ggml_tensor * const * rows, size_t count, int 
         ++restored;
     }
     if (work.stream) {
-        if (std::getenv("GGML_HRX_ROLLBACK_TRACE")) fprintf(stderr, "restore row=%d layers=%d\n", slot, restored);
         return GGML_HRX_CHECK(hrx_stream_barrier(work.stream, nullptr)) && GGML_HRX_CHECK(hrx_stream_synchronize(work.stream));
     }
     return true;
@@ -2027,12 +1961,6 @@ static void * ggml_backend_hrx_get_proc_address(ggml_backend_reg_t reg, const ch
     GGML_UNUSED(reg);
     if (strcmp(name, "ggml_backend_hrx_gdn_rollback") == 0) {
         return reinterpret_cast<void *>(ggml_hrx_gdn_rollback);
-    }
-    if (strcmp(name, "ggml_backend_hrx_qsa_value_cache_available") == 0) {
-        return reinterpret_cast<void *>(ggml_backend_hrx_qsa_value_cache_available);
-    }
-    if (strcmp(name, "ggml_backend_hrx_qsa_value_cache_sync") == 0) {
-        return reinterpret_cast<void *>(ggml_backend_hrx_qsa_value_cache_sync);
     }
     if (strcmp(name, "ggml_backend_hrx_decode_visibility") == 0) {
         return reinterpret_cast<void *>(ggml_hrx_decode_visibility);

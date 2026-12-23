@@ -133,8 +133,7 @@ bool ggml_hrx_qsa_norm_rotate_match(ggml_backend_hrx_context * ctx, const ggml_c
         !ggml_hrx_only_used_by(g, norm, 1)) {
         return false;
     }
-    const char * mode = std::getenv("GGML_HRX_QSA_NORM_ROTATE");
-    if (!mode || std::strcmp(mode, "1") != 0 || !ggml_hrx_supports_rms_norm(ctx->device, norm)) {
+    if (!ggml_hrx_supports_rms_norm(ctx->device, norm)) {
         return false;
     }
     const int j = ggml_hrx_next_node(g, i);

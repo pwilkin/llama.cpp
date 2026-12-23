@@ -3280,8 +3280,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
              int64_t   n_kv_raw,
                 bool   causal_prefix,
          ggml_tensor * bias_table,
-         ggml_tensor * bias_indices,
-         ggml_tensor * packed_v) const {
+         ggml_tensor * bias_indices) const {
     const bool v_trans = v->nb[1] > v->nb[2];
 
     // split the batch into streams if needed
@@ -3347,13 +3346,6 @@ ggml_tensor * llm_graph_context::build_attn_mha(
             // the selected-key list indexes the dense K/V view, not kv_rows cell lists
             GGML_ASSERT(kv_rows == nullptr);
             ggml_flash_attn_ext_add_top_k(cur, top_k, n_kv_raw);
-        }
-        if (packed_v) {
-            cur->src[7] = packed_v;
-            const auto dev = model.dev_layer(il);
-            if (!dev || !ggml_backend_dev_supports_op(dev, cur)) {
-                cur->src[7] = nullptr;
-            }
         }
         ggml_flash_attn_ext_set_causal_prefix(cur, causal_prefix && !top_k && !sinks && !kq_b && !kv_rows);
         ggml_prec_set_acc(cur, GGML_PREC_F32);
@@ -4454,10 +4446,8 @@ ggml_tensor * llm_graph_context::build_rs(
         inplace_mode = inp->s_copy_main_identity ? LLM_RS_INPLACE_IDENTITY : LLM_RS_INPLACE_COPY;
         const int64_t i0 = inplace_mode == LLM_RS_INPLACE_IDENTITY ? n_seqs : 0;
         // HRX gfx1151 scheduled 61 empty copies per Qwen4 token. Share the view until the scheduler skips empty inputs.
-        static const char * share = getenv("LLAMA_HRX_RS_TAIL");
         const auto * base = s->view_src ? s->view_src : s;
-        const auto dev = i0 == 1 && inp->s_copy->ne[0] == 1 && model.arch == LLM_ARCH_QWEN4EXP &&
-                         share && strcmp(share, "1") == 0 && base->buffer ?
+        const auto dev = i0 == 1 && inp->s_copy->ne[0] == 1 && model.arch == LLM_ARCH_QWEN4EXP && base->buffer ?
                          ggml_backend_buft_get_device(ggml_backend_buffer_get_type(base->buffer)) : nullptr;
         const auto reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
         if (reg && strcmp(ggml_backend_reg_name(reg), "HRX") == 0 &&
