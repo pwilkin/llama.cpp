@@ -170,6 +170,10 @@ if (LLAMA_LLGUIDANCE)
 endif ()
 
 llama_build_and_test(test-qsa-fast.cpp)
+if (GGML_HRX)
+    llama_build_and_test(test-hrx-qsa-quad.cpp LINK ggml)
+    set_tests_properties(test-hrx-qsa-quad PROPERTIES ENVIRONMENT "GGML_HRX_QSA_QUAD=1" SKIP_RETURN_CODE 77)
+endif()
 llama_build_and_test(test-qsa-recover.cpp)
 llama_build_and_test(test-ple-disk.cpp)
 llama_build(test-mtp-draft-vocab.cpp) # needs a qwen35/qwen35moe model with an MTP head: -m MODEL

@@ -1722,7 +1722,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_env("LLAMA_ARG_CTX_CHECKPOINTS").set_examples({LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}));
     add_opt(common_arg(
         {"-cms", "--checkpoint-min-step"}, "N",
-        string_format("minimum spacing between context checkpoints in tokens (default: %d, 0 = no minimum)", params.checkpoint_min_step),
+        string_format("minimum spacing between context checkpoints in tokens; below this position, only the checkpoint 4 tokens before the end of the prompt is created (default: %d, 0 = no minimum)", params.checkpoint_min_step),
         [](common_params & params, int value) {
             if (value < 0) {
                 throw std::invalid_argument("checkpoint-min-step must be non-negative");

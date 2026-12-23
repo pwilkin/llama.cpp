@@ -247,6 +247,17 @@ bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tens
     const bool linear = mode && std::strcmp(mode, "1") == 0 && node->op_params[rank_bitmap_visible_slot] &&
             bias && score->ne[1] >= 128 && cells >= 8192 && score->ne[0]*4 == cells &&
             first > 0 && first + score->ne[1] - 1 <= end && end <= cells;
+    static const char * blocks = std::getenv("GGML_HRX_QSA_RANK_LINEAR");
+    if (linear && blocks && std::strcmp(blocks, "1") == 0) {
+        desc.file = "sort/qsa_rank_linear.loom";
+        desc.symbol = "ggml_qsa_rank_linear";
+        desc.config = { { "ggml.qsa_rank.groups", std::to_string(cap) } };
+        auto * kernel = ggml_hrx_get_kernel(ctx->device, desc);
+        if (kernel) {
+            return ggml_hrx_dispatch(ctx, kernel, { score->ne[1] },
+                { cells/32, score->ne[0], ggml_nelements(score), ggml_nelements(node), first }, { score, node });
+        }
+    }
     // On gfx1151 at 33024 cells, one decode row took 14 us with 1024 threads vs 20 us with 512 and sampling.
     static const char * wide = std::getenv("GGML_HRX_QSA_RANK_WIDE");
     const bool decode = score->ne[1] <= 4 && cells >= 8192 && wide && std::strcmp(wide, "1") == 0;

@@ -4776,6 +4776,11 @@ private:
                             ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_RS ||
                             n_swa > 0);
 
+                    // Below the minimum step, only the checkpoint 4 tokens before the end of the prompt is worth a batch split.
+                    const auto can_checkpoint_at = [&](int64_t n_tokens) {
+                        return n_tokens >= params_base.checkpoint_min_step || n_tokens == n_prompt_in - 4;
+                    };
+
                     // TODO: do the same for all models, then remove process_mtmd_chunk()
                     if (use_mixed_batch() && !slot.can_split() && input_tokens.has_mtmd) {
                         if (!add_prompt_mixed(slot)) {
@@ -4874,7 +4879,7 @@ private:
                         slot.prompt.tokens.push_back(cur_tok);
 
                         // break at the last user message, or at user messages at least min step past the last checkpoint
-                        if (do_checkpoint && spans.is_user_start(slot.prompt.n_tokens())) {
+                        if (do_checkpoint && can_checkpoint_at(slot.prompt.n_tokens()) && spans.is_user_start(slot.prompt.n_tokens())) {
                             const auto pos = slot.prompt.n_tokens();
                             const auto & checkpoints = slot.prompt.checkpoints;
 
@@ -4888,7 +4893,7 @@ private:
                         //  - 4 + n_ubatch
                         //  - 4
                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
-                        if (do_checkpoint) {
+                        if (do_checkpoint && can_checkpoint_at(slot.prompt.n_tokens())) {
                             const int checkpoint_offsets[] = {fixed ? checkpoint_span : 4 + n_ubatch, 4};
 
                             bool should_break = false;
@@ -4951,6 +4956,8 @@ private:
 
                     // do not checkpoint after mtmd chunks
                     do_checkpoint = do_checkpoint && !has_mtmd;
+
+                    do_checkpoint = do_checkpoint && can_checkpoint_at(n_tokens_start);
 
                     // no need to create checkpoints that are too close together, unless it's the last user message
                     do_checkpoint = do_checkpoint && (

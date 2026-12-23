@@ -1404,6 +1404,25 @@ static int ggml_hrx_fuse_q5_wide_glu(ggml_backend_hrx_context * ctx, const ggml_
     return k;
 }
 
+// The output of the routed experts at node i if ggml_hrx_fuse_moe_glu sums eight F16 rows of 2048 values, or nullptr.
+const ggml_tensor * ggml_hrx_moe_glu_sum(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i) {
+    ggml_hrx_moe_glu_match mt;
+    std::vector<int> nodes;
+    if (!(ggml_hrx_q5_wmma(ctx->device, g->nodes[i]->src[0]) && ggml_hrx_moe_swiglu_match_at(ctx, g, i, mt)) &&
+        (ggml_hrx_fuse_q5_wide_glu(ctx, g, i, &nodes) >= 0 || ggml_hrx_fuse_q5_narrow_glu(ctx, g, i, &nodes) >= 0)) {
+        return nullptr;
+    }
+    mt = ggml_hrx_moe_glu_match();
+    nodes.clear();
+    if (!ggml_hrx_moe_glu_match_at(ctx, g, i, nodes, mt)) {
+        mt = ggml_hrx_moe_glu_match();
+        if (!ggml_hrx_moe_swiglu_match_at(ctx, g, i, mt)) {
+            return nullptr;
+        }
+    }
+    return mt.down && mt.out && mt.down->ne[0] == 2048 && mt.gu->src[2]->ne[0] == 8 ? mt.out : nullptr;
+}
+
 int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed) {
 
     // With Q5_K on the 128-route kernel the whole block (gate, up, down, combine) takes the SwiGLU match.
@@ -1531,7 +1550,9 @@ int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cg
     ok = ok && ggml_hrx_mmid128_run(ctx, mt.gu, mt.gu->src[0], x->ne[1], sc, sc.xh_off, &mt.glu, act_off) &&
          ggml_hrx_mmid128_run(ctx, mt.down, mt.down->src[0], n_ids, sc, act_off, nullptr, mt.out != nullptr ? dn_off : -1, mt.es_down, mt.weights,
                               mt.out != nullptr);
-    if (ok && mt.out != nullptr) {
+    if (ok && ggml_hrx_moe_deferred(ctx, i)) {
+        ctx->moe_rows = dn_off;
+    } else if (ok && mt.out != nullptr) {
         ggml_hrx_kernel_desc desc;
         desc.file   = "matmul/mul_mat_id_wmma.loom";
         desc.symbol = "ggml_moe_combine";

@@ -44,6 +44,7 @@ static const ggml_hrx_fusion ggml_hrx_fusions[] = {
     { { GGML_OP_MUL_MAT }, "mul_mat_q8_pair32", ggml_hrx_fuse_mul_mat_q8_pair32 },
     { { GGML_OP_MUL_MAT }, "mul_mat_vec_group", ggml_hrx_fuse_mul_mat_vec_group },
     { { GGML_OP_MUL_MAT_ID }, "moe_glu", ggml_hrx_fuse_moe_glu },
+    { { GGML_OP_MUL_MAT }, "router_gate", ggml_hrx_fuse_router_gate },
     { { GGML_OP_SOFT_MAX }, "moe_router", ggml_hrx_fuse_moe_router },
 };
 
@@ -54,6 +55,7 @@ static constexpr uint8_t GGML_HRX_FUSE_ABSORBED = 2; // a later fusion computes 
 struct ggml_hrx_fusion_plan {
     std::vector<uint8_t> gdn_packed;
     std::vector<uint8_t> hc_streams;
+    std::vector<uint8_t> moe_sum; // the routed experts leave the sum over the routes to the HC combine that runs next
     std::vector<int16_t> fusion; // fusion that starts at node i, or -1
     std::vector<int>     last;   // last node of that fusion
     std::vector<uint8_t> absorbs; // that fusion absorbs earlier nodes
@@ -69,6 +71,7 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
     const int n = cgraph->n_nodes;
     p.gdn_packed.clear();
     p.hc_streams.clear();
+    p.moe_sum.clear();
     p.fusion.assign(n, -1);
     p.last.assign(n, -1);
     p.absorbs.assign(n, 0);
@@ -144,6 +147,31 @@ void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgra
             }
         }
     }
+    static const char * sum = std::getenv("GGML_HRX_HC_SUM_EXPERTS");
+    if (sum && sum[0] == '1' && sum[1] == 0) {
+        p.moe_sum.assign(n, 0);
+        for (int i = 0; i < n; ++i) {
+            if (p.fusion[i] < 0 || ggml_hrx_fusions[p.fusion[i]].fn != ggml_hrx_fuse_moe_glu) {
+                continue;
+            }
+            const ggml_tensor * out = ggml_hrx_moe_glu_sum(ctx, cgraph, i);
+            // The scratch keeps the rows only if no other op runs in between.
+            int j = p.last[i] + 1;
+            while (j < n && p.fusion[j] < 0 && (p.state[j] == GGML_HRX_FUSE_ABSORBED || ggml_op_is_empty(cgraph->nodes[j]->op) ||
+                                                (cgraph->nodes[j]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0)) {
+                ++j;
+            }
+            if (!out || j >= n || p.fusion[j] < 0 || ggml_hrx_fusions[p.fusion[j]].fn != ggml_hrx_fuse_dsv4_hc_deferred ||
+                ggml_hrx_hc_shared_moe(cgraph, j) != out || !ggml_hrx_only_used_by(cgraph, out, 1)) {
+                continue;
+            }
+            p.moe_sum[i] = p.moe_sum[j] = 1;
+            absorbed.clear();
+            if (ggml_hrx_fuse_dsv4_hc_deferred(ctx, cgraph, j, &absorbed) != p.last[j]) {
+                p.moe_sum[i] = p.moe_sum[j] = 0;
+            }
+        }
+    }
     static const char * gdn = std::getenv("GGML_HRX_GDN_PP_BF16");
     if (gdn && gdn[0] == '1' && gdn[1] == 0) {
         p.gdn_packed.assign(n, 0);
@@ -177,6 +205,10 @@ bool ggml_hrx_gdn_packed(const ggml_backend_hrx_context * ctx, int i) {
     return ctx->fuse && i >= 0 && i < (int) ctx->fuse->gdn_packed.size() && ctx->fuse->gdn_packed[i];
 }
 
+bool ggml_hrx_moe_deferred(const ggml_backend_hrx_context * ctx, int i) {
+    return ctx->fuse && i >= 0 && i < (int) ctx->fuse->moe_sum.size() && ctx->fuse->moe_sum[i];
+}
+
 int ggml_hrx_hc_streams(const ggml_backend_hrx_context * ctx, int i) {
     return ctx->fuse && i >= 0 && i < (int) ctx->fuse->hc_streams.size() ? ctx->fuse->hc_streams[i] : 0;
 }
@@ -203,7 +235,7 @@ int ggml_hrx_fuse(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, in
     const ggml_hrx_fusion & f = ggml_hrx_fusions[ctx->fuse->fusion[i]];
     const int last = f.fn(ctx, cgraph, i, nullptr);
     // A fusion can still decline (for example its kernel does not compile). Then the nodes run one by one.
-    if (last < 0 && !ctx->fuse->absorbs[i] && !ggml_hrx_hc_streams(ctx, i) && !ggml_hrx_gdn_packed(ctx, i)) {
+    if (last < 0 && !ctx->fuse->absorbs[i] && !ggml_hrx_hc_streams(ctx, i) && !ggml_hrx_gdn_packed(ctx, i) && !ggml_hrx_moe_deferred(ctx, i)) {
         return -1;
     }
     if (last != ctx->fuse->last[i]) {

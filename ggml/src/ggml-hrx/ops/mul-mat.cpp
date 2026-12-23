@@ -365,6 +365,95 @@ static bool ggml_hrx_mul_mat_q8_staged(ggml_backend_hrx_context * ctx, const ggm
           1, k, 0, 0, vecs * 4, rows, 0, 0, ggml_nelements(node) }, { w, stage, node });
 }
 
+// A router the graph marked (GGML_MUL_MAT_HRX_ROUTER_SPLIT), with GGML_HRX_ROUTER_SPLIT=1 on gfx1151: F32 weights and f16 hi +
+// lo inputs with matrix ops. Not the sums of the F32 kernels. gfx1151, Qwen4-35B-A3B router F32 [2048,256] x 4096 columns, model
+// graph device timestamps, 2026-12-12: 0.73 ms against 1.38 ms (split tiled F32 + reduce) per call.
+static bool ggml_hrx_router_split_ok(const ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
+    static const bool router_split = [] {
+        const char * v = std::getenv("GGML_HRX_ROUTER_SPLIT");
+        return v != nullptr && std::strcmp(v, "1") == 0;
+    }();
+    const ggml_tensor * w = node->src[0];
+    const ggml_tensor * x = node->src[1];
+    return router_split && ggml_get_op_params_i32(node, GGML_MUL_MAT_HRX_ROUTER_SPLIT) == 1 && w->type == GGML_TYPE_F32 &&
+        x->type == GGML_TYPE_F32 && node->type == GGML_TYPE_F32 && ggml_is_matrix(x) && w->ne[1] == 256 && w->ne[0] % 512 == 0 &&
+        w->ne[0] <= 65536 && x->ne[1] >= 256 && x->nb[0] == sizeof(float) && ggml_is_contiguous(w) && ggml_is_contiguous(x) &&
+        ggml_is_contiguous(node) && std::strcmp(ctx->device->arch->name, "gfx1151") == 0;
+}
+
+// gate: a second product of the same input with one F32 weight row, or nullptr.
+static bool ggml_hrx_router_split(ggml_backend_hrx_context * ctx, const ggml_tensor * node, const ggml_tensor * gate) {
+    const ggml_tensor * w = node->src[0];
+    const ggml_tensor * x = node->src[1];
+    // Qwen4 on gfx1151, 4096 columns: 510 us with packing vs 691 us. Remove when direct loads match this.
+    static const bool router_pack = [] {
+        const char * v = std::getenv("GGML_HRX_ROUTER_PACK8");
+        return v != nullptr && std::strcmp(v, "1") == 0;
+    }();
+    const bool pack = router_pack && w->ne[0] == 2048 && ggml_is_matrix(w) && x->ne[1] >= 1024;
+    const ggml_tensor * input_w = w;
+    if (pack) {
+        input_w = ggml_hrx_scratch(ctx, ggml_nelements(w) * sizeof(ggml_fp16_t));
+        ggml_hrx_kernel_desc cvt;
+        cvt.file = "matmul/mul_mat_wmma.loom";
+        cvt.symbol = "ggml_router_pack8";
+        cvt.libs = ggml_hrx_mul_mat_libs;
+        cvt.libs.push_back("matmul/lib/mm_wmma.loom");
+        cvt.libs.push_back("motifs/wmma.loom");
+        if (!input_w || !ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, cvt), { 256 }, {}, { w, input_w })) {
+            return false;
+        }
+    }
+    ggml_hrx_kernel_desc desc;
+    desc.config = { { "ggml.mul_mat.router_pack", pack ? "1" : "0" } };
+    desc.file   = "matmul/mul_mat_wmma.loom";
+    desc.symbol = gate ? "ggml_mul_mat_wmma_split256_gate" : "ggml_mul_mat_wmma_split256";
+    desc.libs   = ggml_hrx_mul_mat_libs;
+    desc.libs.push_back("matmul/lib/mm_wmma.loom");
+    desc.libs.push_back("motifs/wmma.loom");
+    std::vector<const ggml_tensor *> bindings = { input_w, x, node };
+    if (gate) {
+        bindings.insert(bindings.end(), { gate->src[0], gate });
+    }
+    return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { w->ne[1], x->ne[1], 1 },
+        {
+            w->ne[0], w->ne[1], x->ne[1], 1, 1, 1,
+            w->ne[0], ggml_nelements(w), ggml_nelements(w), ggml_nelements(w),
+            1, x->ne[0], ggml_nelements(x), ggml_nelements(x), ggml_nelements(x),
+            node->ne[0], ggml_nelements(node), ggml_nelements(node), ggml_nelements(node),
+        },
+        bindings);
+}
+
+// The shared-expert gate MUL_MAT right before a split router: both read the same input. The gate sums run in another order.
+// gfx1151, 16384 columns: the router reads all inputs again after the gate kernel.
+int ggml_hrx_fuse_router_gate(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
+    static const char * mode = std::getenv("GGML_HRX_ROUTER_GATE");
+    const ggml_tensor * gate = g->nodes[i];
+    if (!mode || std::strcmp(mode, "1") != 0 || ctx->npu != nullptr || gate->op != GGML_OP_MUL_MAT) {
+        return -1;
+    }
+    const int j = ggml_hrx_next_node(g, i);
+    const ggml_tensor * node = j >= 0 ? g->nodes[j] : nullptr;
+    const ggml_tensor * gw = gate->src[0];
+    if (!node || node->op != GGML_OP_MUL_MAT || node->src[1] != gate->src[1] || !ggml_hrx_router_split_ok(ctx, node) ||
+        gate->type != GGML_TYPE_F32 || gw->type != GGML_TYPE_F32 || ggml_nelements(gw) != gw->ne[0] || !ggml_is_contiguous(gate) ||
+        !ggml_hrx_tensor_on_device(gw) || ggml_hrx_overlap(gate, node) || ggml_hrx_overlap(gate, node->src[1]) || ggml_hrx_overlap(node, gw)) {
+        return -1;
+    }
+    if (absorbed) {
+        return j;
+    }
+    const std::vector<const ggml_tensor *> writes = { gate, node };
+    ctx->dispatch_writes = &writes;
+    const bool ok = ggml_hrx_router_split(ctx, node, gate);
+    ctx->dispatch_writes = nullptr;
+    if (!ok) {
+        GGML_ABORT("%s: failed to run node %d (%s)", __func__, j, node->name);
+    }
+    return j;
+}
+
 bool ggml_hrx_op_mul_mat(ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
     const ggml_tensor * w = node->src[0];
     const ggml_tensor * x = node->src[1];
@@ -478,51 +567,8 @@ bool ggml_hrx_op_mul_mat(ggml_backend_hrx_context * ctx, const ggml_tensor * nod
             { w, x, node });
     }
 
-    // A router the graph marked (GGML_MUL_MAT_HRX_ROUTER_SPLIT), with GGML_HRX_ROUTER_SPLIT=1 on gfx1151: F32 weights and f16 hi +
-    // lo inputs with matrix ops. Not the sums of the F32 kernels. gfx1151, Qwen4-35B-A3B router F32 [2048,256] x 4096 columns, model
-    // graph device timestamps, 2026-12-12: 0.73 ms against 1.38 ms (split tiled F32 + reduce) per call.
-    static const bool router_split = [] {
-        const char * v = std::getenv("GGML_HRX_ROUTER_SPLIT");
-        return v != nullptr && std::strcmp(v, "1") == 0;
-    }();
-    if (router_split && ggml_get_op_params_i32(node, GGML_MUL_MAT_HRX_ROUTER_SPLIT) == 1 && w->type == GGML_TYPE_F32 &&
-        x->type == GGML_TYPE_F32 && node->type == GGML_TYPE_F32 && n_batch == 1 && w->ne[1] == 256 && w->ne[0] % 512 == 0 &&
-        w->ne[0] <= 65536 && x->ne[1] >= 256 && xs[0] == 1 && ggml_is_contiguous(w) && ggml_is_contiguous(x) &&
-        ggml_is_contiguous(node) && std::strcmp(ctx->device->arch->name, "gfx1151") == 0) {
-        // Qwen4 on gfx1151, 4096 columns: 510 us with packing vs 691 us. Remove when direct loads match this.
-        static const bool router_pack = [] {
-            const char * v = std::getenv("GGML_HRX_ROUTER_PACK8");
-            return v != nullptr && std::strcmp(v, "1") == 0;
-        }();
-        const bool pack = router_pack && w->ne[0] == 2048 && ggml_is_matrix(w) && x->ne[1] >= 1024;
-        const ggml_tensor * input_w = w;
-        if (pack) {
-            input_w = ggml_hrx_scratch(ctx, ggml_nelements(w) * sizeof(ggml_fp16_t));
-            ggml_hrx_kernel_desc cvt;
-            cvt.file = "matmul/mul_mat_wmma.loom";
-            cvt.symbol = "ggml_router_pack8";
-            cvt.libs = ggml_hrx_mul_mat_libs;
-            cvt.libs.push_back("matmul/lib/mm_wmma.loom");
-            cvt.libs.push_back("motifs/wmma.loom");
-            if (!input_w || !ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, cvt), { 256 }, {}, { w, input_w })) {
-                return false;
-            }
-        }
-        ggml_hrx_kernel_desc desc;
-        desc.config = { { "ggml.mul_mat.router_pack", pack ? "1" : "0" } };
-        desc.file   = "matmul/mul_mat_wmma.loom";
-        desc.symbol = "ggml_mul_mat_wmma_split256";
-        desc.libs   = ggml_hrx_mul_mat_libs;
-        desc.libs.push_back("matmul/lib/mm_wmma.loom");
-        desc.libs.push_back("motifs/wmma.loom");
-        return ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { w->ne[1], x->ne[1], 1 },
-            {
-                w->ne[0], w->ne[1], x->ne[1], 1, 1, 1,
-                ws[1], ws[2], ws[3], (int64_t) (ggml_nbytes(w) / sizeof(float)),
-                xs[0], xs[1], xs[2], xs[3], (int64_t) (ggml_nbytes(x) / sizeof(float)),
-                ds[1], ds[2], ds[3], (int64_t) (ggml_nbytes(node) / sizeof(float)),
-            },
-            { input_w, x, node });
+    if (ggml_hrx_router_split_ok(ctx, node)) {
+        return ggml_hrx_router_split(ctx, node, nullptr);
     }
 
     int64_t chunk   = w->ne[0];
@@ -658,9 +704,12 @@ bool ggml_hrx_op_mul_mat(ggml_backend_hrx_context * ctx, const ggml_tensor * nod
     // weights (test-backend-ops perf, device time): down 196 / 439 / 1066 / 2724 us at 256 / 1024 / 2048 / 4096 columns against 251 /
     // 638 / 1442 / 2576 us for ggml_mul_mat_wmma; up 88 / 390 / 754 / 1508 against 99 / 411 / 810 / 1605.
     const bool wmma_bf16_wide = wmma && w->type == GGML_TYPE_BF16 && x->ne[1] >= 128 && w->ne[1] >= 128 && w->ne[0] % 64 == 0;
+    static const char * f16_wide = std::getenv("GGML_HRX_WMMA_F16_WIDE");
+    const bool wmma_f16_wide = wmma && w->type == GGML_TYPE_F16 && x->ne[1] >= 128 && w->ne[1] >= 128 && w->ne[0] % 64 == 0 &&
+                               f16_wide && std::strcmp(f16_wide, "1") == 0 && strcmp(ctx->device->arch->name, "gfx1151") == 0;
     ggml_hrx_kernel_desc desc;
-    desc.file   = wmma_q8 ? "matmul/mul_mat_wmma_q8_0.loom" : wmma_bf16_wide ? "matmul/mul_mat_wmma_bf16.loom" : wmma_k ? "matmul/mul_mat_wmma_k.loom" : wmma ? "matmul/mul_mat_wmma.loom" : "matmul/mul_mat.loom";
-    desc.symbol = wmma_bf16_wide ? "ggml_mul_mat_wmma_bf16_wide" : wmma_k ? (x->ne[1] >= 128 ? "ggml_mul_mat_wmma_k_r256" : x->ne[1] <= 16 ? "ggml_mul_mat_wmma_k_s16" : x->ne[1] <= 32 ? "ggml_mul_mat_wmma_k_s32" : "ggml_mul_mat_wmma_k_s64") : wmma_q8_r256 ? "ggml_mul_mat_wmma_q8_0_r256" : wmma_q8_wide ? "ggml_mul_mat_wmma_q8_0_wide" : wmma_q8 ? "ggml_mul_mat_wmma_q8_0" : wmma_r32 ? "ggml_mul_mat_wmma_r32" : wmma ? "ggml_mul_mat_wmma" : vec ? "ggml_mul_mat_vec_xs" : small_k ? "ggml_mul_mat_small_k" : "ggml_mul_mat_tiled";
+    desc.file   = wmma_f16_wide ? "matmul/mul_mat_wmma_f16_wide.loom" : wmma_q8 ? "matmul/mul_mat_wmma_q8_0.loom" : wmma_bf16_wide ? "matmul/mul_mat_wmma_bf16.loom" : wmma_k ? "matmul/mul_mat_wmma_k.loom" : wmma ? "matmul/mul_mat_wmma.loom" : "matmul/mul_mat.loom";
+    desc.symbol = wmma_f16_wide ? "ggml_mul_mat_wmma_f16_wide" : wmma_bf16_wide ? "ggml_mul_mat_wmma_bf16_wide" : wmma_k ? (x->ne[1] >= 128 ? "ggml_mul_mat_wmma_k_r256" : x->ne[1] <= 16 ? "ggml_mul_mat_wmma_k_s16" : x->ne[1] <= 32 ? "ggml_mul_mat_wmma_k_s32" : "ggml_mul_mat_wmma_k_s64") : wmma_q8_r256 ? "ggml_mul_mat_wmma_q8_0_r256" : wmma_q8_wide ? "ggml_mul_mat_wmma_q8_0_wide" : wmma_q8 ? "ggml_mul_mat_wmma_q8_0" : wmma_r32 ? "ggml_mul_mat_wmma_r32" : wmma ? "ggml_mul_mat_wmma" : vec ? "ggml_mul_mat_vec_xs" : small_k ? "ggml_mul_mat_small_k" : "ggml_mul_mat_tiled";
     desc.libs   = ggml_hrx_mul_mat_libs;
     if (wmma) {
         desc.libs.push_back("matmul/lib/mm_wmma.loom");
@@ -675,10 +724,10 @@ bool ggml_hrx_op_mul_mat(ggml_backend_hrx_context * ctx, const ggml_tensor * nod
         desc.config.push_back({ "ggml.mul_mat.q8_tile_stride", direct ? std::to_string(ds[1]) : "0" });
         desc.config.push_back({ "ggml.mul_mat.q8_partial_cols", direct && !full_cols ? "1" : "0" });
     }
-    if (!wmma_q8 && !wmma_bf16_wide) {
+    if (!wmma_q8 && !wmma_bf16_wide && !wmma_f16_wide) {
         desc.config = { { "ggml.mul_mat.weight_type", std::to_string(ggml_hrx_mul_mat_weight_type(w->type)) } };
     }
-    if (std::strcmp(desc.symbol, "ggml_mul_mat_wmma") == 0) {
+    if (std::strcmp(desc.symbol, "ggml_mul_mat_wmma") == 0 || wmma_f16_wide) {
         // GGML_HRX_WMMA_GROUP=n: groups of n row tiles walk all column tiles, so a group's weights stay in the cache (same sums).
         // gfx1151, Qwen4-35B-A3B PLE key F16 [2048,8192] x 4096 columns, model graph device timestamps, 2026-12-11: 11.6 ms
         // against 23.6 ms per call with n = 8.
@@ -955,6 +1004,20 @@ int ggml_hrx_fuse_qsa_index_score(ggml_backend_hrx_context * ctx, const ggml_cgr
     const int64_t begin = ggml_get_op_params_i32(mm, GGML_MUL_MAT_HRX_QSA_CLIP_BEGIN);
     const int64_t spare = ggml_get_op_params_i32(mm, GGML_MUL_MAT_HRX_QSA_CLIP_SPARE);
     const bool clip = blocks <= 16384 && begin > 0 && begin + queries - 1 <= 4*blocks && spare > 0 && spare <= blocks;
+    static const char * wmma = std::getenv("GGML_HRX_QSA_SCORE_F16");
+    if (wmma && std::strcmp(wmma, "1") == 0 && clip && blocks >= 2048 && x->ne[1] <= 2048) {
+        ggml_hrx_kernel_desc sd;
+        sd.file = "matmul/qsa_score_wmma.loom";
+        sd.symbol = "ggml_qsa_score_wmma";
+        if (auto * kernel = ggml_hrx_get_kernel(ctx->device, sd)) {
+            const std::vector<const ggml_tensor *> outs = { result };
+            const auto * saved = ctx->dispatch_writes;
+            ctx->dispatch_writes = &outs;
+            const bool ok = ggml_hrx_dispatch(ctx, kernel, { blocks, x->ne[1] }, { blocks, x->ne[1], begin - 1, spare - 1 }, { w, x, result });
+            ctx->dispatch_writes = saved;
+            return ok ? last : -1;
+        }
+    }
     static const char * tile = std::getenv("GGML_HRX_QSA_TILE128");
     if (tile && std::strcmp(tile, "1") == 0 && ggml_hrx_mul_mat_tiled_f128(ctx, w) &&
             (!clip || begin >= 3*blocks)) {

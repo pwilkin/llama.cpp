@@ -1019,6 +1019,11 @@ void llama_memory_hybrid_idx::set_input_qsa_scan(
                 continue;
             }
 
+            // a graph that only stores keys leaves the bias unallocated
+            if (!dst_bias) {
+                continue;
+            }
+
             if (blk_bias) {
                 // a block sits wholly inside or outside the tail, so one value covers it
                 // the caller adds the attention mask, which drops empty, foreign and, when causal, future cells

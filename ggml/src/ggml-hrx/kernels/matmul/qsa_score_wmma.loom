@@ -1,0 +1,267 @@
+// Block scores of the sparse attention index with F16 matrix ops: score[q, b] = sum over 4 heads of max(0, dot(key[b], query[q, h])).
+// Keys and queries are rounded to F16 and the sums are in F32, so the scores are not those of ggml_mul_mat_tiled_f.
+// A workgroup keeps 64 blocks in LDS and reads all queries: one strip of queries fits in the L2 cache, the keys do not.
+// Four heads of one query share a lane, so that lane can add them.
+target.decl @ggml_wave32
+
+func.def inline @ggml_qsa_wmma_query16(%queries: view<[%n]x128xf32>, %n: index, %row: index, %k: index) -> (vector<16xf16>) {
+  %kb = index.assume %k [range(%k, 0, 112)] : index
+  %x = vector.load %queries[%row, %kb] : view<[%n]x128xf32> -> vector<16xf32>
+  %h = vector.fptrunc %x : vector<16xf32> to vector<16xf16>
+  func.return %h : vector<16xf16>
+}
+
+func.def inline @ggml_qsa_wmma_heads(%acc: vector<8xf32>, %first: index) -> (f32) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %zero = scalar.constant 0.0 : f32
+  %sum = scf.for %h = [%c0 to %c4 step %c1](%s = %zero : f32) -> (f32) unroll {
+    %i = index.add %first, %h : index
+    %x = vector.extract %acc[%i] : vector<8xf32> -> f32
+    %pos = scalar.cmpf ogt, %x, %zero : f32
+    %r = scf.select %pos, %x, %zero : f32
+    %next = scalar.addf %s, %r : f32
+    scf.yield %next : f32
+  }
+  func.return %sum : f32
+}
+
+kernel.def target(@ggml_wave32) export("ggml_qsa_score_wmma") @ggml_qsa_score_wmma(%n_blocks: index, %n_cols: index) {
+  %one = index.constant 1 : index
+  %wg = index.constant 256 : index
+  %c127 = index.constant 63 : index
+  %c64 = index.constant 64 : index
+  %rows1 = index.add %n_blocks, %c127 : index
+  %x = index.div %rows1, %c64 : index
+  kernel.launch.config workgroups(%x, %one, %one) workgroup_size(%wg, %one, %one) : index
+} launch(%n_blocks_in: index, %n_cols_in: index, %first_in: index, %spare_in: index, %key_buf: buffer, %query_buf: buffer, %dst_buf: buffer) {
+  %n_blocks = index.assume %n_blocks_in [range(%n_blocks_in, 64, 32768)] : index
+  %n_cols = index.assume %n_cols_in [range(%n_cols_in, 4, 2048)] : index
+  %first = index.assume %first_in [range(%first_in, 0, 131072)] : index
+  %spare = index.assume %spare_in [range(%spare_in, 0, 32768)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %c128 = index.constant 128 : index
+  %c6 = index.constant 6 : index
+  %c48 = index.constant 48 : index
+  %c80 = index.constant 80 : index
+  %c96 = index.constant 96 : index
+  %c112 = index.constant 112 : index
+  %b0 = index.constant 0 : offset
+  %keys_a, %queries_a, %dst_a = buffer.assume.noalias %key_buf, %query_buf, %dst_buf : buffer, buffer, buffer
+  %keys = buffer.view %keys_a[%b0] : buffer -> view<[%n_blocks]x128xf32>
+  %queries = buffer.view %queries_a[%b0] : buffer -> view<[%n_cols]x128xf32>
+  %n_queries = index.div %n_cols, %c4 : index
+  %dst = buffer.view %dst_a[%b0] : buffer -> view<[%n_queries]x[%n_blocks]xf32>
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 255)] : index
+  %row_tile = kernel.workgroup.id<x> : index
+  %row0 = index.mul %row_tile, %c64 : index
+  // Skip blocks that no query can see. The spare block stays valid.
+  %limit = index.add %first, %n_queries : index
+  %row0_cell = index.mul %row0, %c4 : index
+  %seen = index.cmp ult, %row0_cell, %limit : index
+  %row_next = index.add %row0, %c64 : index
+  %spare_lo = index.cmp ule, %row0, %spare : index
+  %spare_hi = index.cmp ult, %spare, %row_next : index
+  %has_spare = scalar.andi %spare_lo, %spare_hi : i1
+  %run = scalar.ori %seen, %has_spare : i1
+  %stage_bytes = index.constant 17408 : offset
+  %stage_buf = buffer.alloca<workgroup> align(16) %stage_bytes : buffer
+  %stage = buffer.view %stage_buf[%b0] : buffer -> view<64x136xf16>
+  scf.if %run {
+    %pad = vector.splatf 0.0 : vector<16xf16>
+    %l_row = index.div %t, %c8 : index
+    %l_part = index.rem %t, %c8 : index
+    %l_k0 = index.mul %l_part, %c16 : index
+    %l_k = index.assume %l_k0 [range(%l_k0, 0, 112)] : index
+    scf.for %f = [%c0 to %c2 step %c1] unroll {
+      %f32 = index.mul %f, %c32 : index
+      %s_row0 = index.add %f32, %l_row : index
+      %s_row = index.assume %s_row0 [range(%s_row0, 0, 63)] : index
+      %b = index.add %row0, %s_row : index
+      %b_ok = index.cmp ult, %b, %n_blocks : index
+      %h = scf.if %b_ok -> (vector<16xf16>) {
+        %x = vector.load %keys[%b, %l_k] : view<[%n_blocks]x128xf32> -> vector<16xf32>
+        %y = vector.fptrunc %x : vector<16xf32> to vector<16xf16>
+        scf.yield %y : vector<16xf16>
+      } else {
+        scf.yield %pad : vector<16xf16>
+      }
+      vector.store %h, %stage[%s_row, %l_k] : vector<16xf16>, view<64x136xf16>
+    }
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %s0 = kernel.subgroup.id : index
+    %s = index.assume %s0 [range(%s0, 0, 7)] : index
+    %lane0 = kernel.subgroup.lane.id : index
+    %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+    %r = index.rem %lane, %c16 : index
+    %half = index.div %lane, %c16 : index
+    // Matrix row r is head (r / 2) % 4 of query 2 (r / 8) + r % 2.
+    %r_i = index.div %r, %c2 : index
+    %r_half = index.rem %r, %c2 : index
+    %r_head = index.rem %r_i, %c4 : index
+    %r_pair = index.div %r_i, %c4 : index
+    %r_pair2 = index.mul %r_pair, %c2 : index
+    %r_q = index.add %r_pair2, %r_half : index
+    %r_q4 = index.mul %r_q, %c4 : index
+    %r_c = index.add %r_q4, %r_head : index
+    %last_col = index.sub %n_cols, %c1 : index
+    %sq0 = index.add %r, %c0 : index
+    %sr0 = index.assume %sq0 [range(%sq0, 0, 63)] : index
+    %b0 = index.add %row0, %sr0 : index
+    %bk0 = index.cmp ult, %b0, %n_blocks : index
+    %sq1 = index.add %r, %c16 : index
+    %sr1 = index.assume %sq1 [range(%sq1, 0, 63)] : index
+    %b1 = index.add %row0, %sr1 : index
+    %bk1 = index.cmp ult, %b1, %n_blocks : index
+    %sq2 = index.add %r, %c32 : index
+    %sr2 = index.assume %sq2 [range(%sq2, 0, 63)] : index
+    %b2 = index.add %row0, %sr2 : index
+    %bk2 = index.cmp ult, %b2, %n_blocks : index
+    %sq3 = index.add %r, %c48 : index
+    %sr3 = index.assume %sq3 [range(%sq3, 0, 63)] : index
+    %b3 = index.add %row0, %sr3 : index
+    %bk3 = index.cmp ult, %b3, %n_blocks : index
+    %q_first = index.mul %s, %c8 : index
+    scf.for %q_base = [%q_first to %n_queries step %c64] {
+      %col0 = index.mul %q_base, %c4 : index
+      %ca0 = index.add %col0, %r_c : index
+      %cb0 = index.add %ca0, %c16 : index
+      %ca1 = index.min %ca0, %last_col : index
+      %cb1 = index.min %cb0, %last_col : index
+      %ca = index.assume %ca1 [range(%ca1, 0, 2047), lt(%ca1, %n_cols)] : index
+      %cb = index.assume %cb1 [range(%cb1, 0, 2047), lt(%cb1, %n_cols)] : index
+      %q_half = index.add %q_base, %half : index
+      %zero = vector.splatf 0.0 : vector<8xf32>
+      %wa0 = func.call @ggml_qsa_wmma_query16(%queries, %n_cols, %ca, %c0) : (view<[%n_cols]x128xf32>, index, index, index) -> (vector<16xf16>)
+      %wb0 = func.call @ggml_qsa_wmma_query16(%queries, %n_cols, %cb, %c0) : (view<[%n_cols]x128xf32>, index, index, index) -> (vector<16xf16>)
+      %ea0, %eb0, %ea1, %eb1, %ea2, %eb2, %ea3, %eb3, %enda, %endb = scf.for %kk = [%c0 to %c128 step %c16](%pa0 = %zero : vector<8xf32>, %pb0 = %zero : vector<8xf32>, %pa1 = %zero : vector<8xf32>, %pb1 = %zero : vector<8xf32>, %pa2 = %zero : vector<8xf32>, %pb2 = %zero : vector<8xf32>, %pa3 = %zero : vector<8xf32>, %pb3 = %zero : vector<8xf32>, %wa = %wa0 : vector<16xf16>, %wb = %wb0 : vector<16xf16>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<16xf16>, vector<16xf16>) {
+        %k1 = index.add %kk, %c16 : index
+        %more = index.cmp ult, %k1, %c128 : index
+        %kn = scf.select %more, %k1, %c0 : index
+        %na = func.call @ggml_qsa_wmma_query16(%queries, %n_cols, %ca, %kn) : (view<[%n_cols]x128xf32>, index, index, index) -> (vector<16xf16>)
+        %nb = func.call @ggml_qsa_wmma_query16(%queries, %n_cols, %cb, %kn) : (view<[%n_cols]x128xf32>, index, index, index) -> (vector<16xf16>)
+        %lma = vector.fragment<lhs> %wa shape [%c16, %c16] : vector<16xf16>
+        %lmb = vector.fragment<lhs> %wb shape [%c16, %c16] : vector<16xf16>
+        %kvm0 = vector.load %stage[%sr0, %kk] : view<64x136xf16> -> vector<16xf16>
+        %rxm0 = vector.fragment<rhs> %kvm0 shape [%c16, %c16] : vector<16xf16>
+        %fma0 = vector.fragment<init> %pa0 shape [%c16, %c16] : vector<8xf32>
+        %ma0 = vector.mma %lma, %rxm0, %fma0 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %fmb0 = vector.fragment<init> %pb0 shape [%c16, %c16] : vector<8xf32>
+        %mb0 = vector.mma %lmb, %rxm0, %fmb0 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %kvm1 = vector.load %stage[%sr1, %kk] : view<64x136xf16> -> vector<16xf16>
+        %rxm1 = vector.fragment<rhs> %kvm1 shape [%c16, %c16] : vector<16xf16>
+        %fma1 = vector.fragment<init> %pa1 shape [%c16, %c16] : vector<8xf32>
+        %ma1 = vector.mma %lma, %rxm1, %fma1 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %fmb1 = vector.fragment<init> %pb1 shape [%c16, %c16] : vector<8xf32>
+        %mb1 = vector.mma %lmb, %rxm1, %fmb1 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %kvm2 = vector.load %stage[%sr2, %kk] : view<64x136xf16> -> vector<16xf16>
+        %rxm2 = vector.fragment<rhs> %kvm2 shape [%c16, %c16] : vector<16xf16>
+        %fma2 = vector.fragment<init> %pa2 shape [%c16, %c16] : vector<8xf32>
+        %ma2 = vector.mma %lma, %rxm2, %fma2 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %fmb2 = vector.fragment<init> %pb2 shape [%c16, %c16] : vector<8xf32>
+        %mb2 = vector.mma %lmb, %rxm2, %fmb2 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %kvm3 = vector.load %stage[%sr3, %kk] : view<64x136xf16> -> vector<16xf16>
+        %rxm3 = vector.fragment<rhs> %kvm3 shape [%c16, %c16] : vector<16xf16>
+        %fma3 = vector.fragment<init> %pa3 shape [%c16, %c16] : vector<8xf32>
+        %ma3 = vector.mma %lma, %rxm3, %fma3 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %fmb3 = vector.fragment<init> %pb3 shape [%c16, %c16] : vector<8xf32>
+        %mb3 = vector.mma %lmb, %rxm3, %fmb3 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        scf.yield %ma0, %mb0, %ma1, %mb1, %ma2, %mb2, %ma3, %mb3, %na, %nb : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<16xf16>, vector<16xf16>
+      }
+      %qa0 = index.add %q_half, %c0 : index
+      %qa0_ok = index.cmp ult, %qa0, %n_queries : index
+      scf.if %qa0_ok {
+        %q = index.assume %qa0 [range(%qa0, 0, 511), lt(%qa0, %n_queries)] : index
+        %s0 = func.call @ggml_qsa_wmma_heads(%ea0, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk0 {
+          view.store %s0, %dst[%q, %b0] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s1 = func.call @ggml_qsa_wmma_heads(%ea1, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk1 {
+          view.store %s1, %dst[%q, %b1] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s2 = func.call @ggml_qsa_wmma_heads(%ea2, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk2 {
+          view.store %s2, %dst[%q, %b2] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s3 = func.call @ggml_qsa_wmma_heads(%ea3, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk3 {
+          view.store %s3, %dst[%q, %b3] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+      }
+      %qa1 = index.add %q_half, %c2 : index
+      %qa1_ok = index.cmp ult, %qa1, %n_queries : index
+      scf.if %qa1_ok {
+        %q = index.assume %qa1 [range(%qa1, 0, 511), lt(%qa1, %n_queries)] : index
+        %s0 = func.call @ggml_qsa_wmma_heads(%ea0, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk0 {
+          view.store %s0, %dst[%q, %b0] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s1 = func.call @ggml_qsa_wmma_heads(%ea1, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk1 {
+          view.store %s1, %dst[%q, %b1] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s2 = func.call @ggml_qsa_wmma_heads(%ea2, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk2 {
+          view.store %s2, %dst[%q, %b2] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s3 = func.call @ggml_qsa_wmma_heads(%ea3, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk3 {
+          view.store %s3, %dst[%q, %b3] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+      }
+      %qb0 = index.add %q_half, %c4 : index
+      %qb0_ok = index.cmp ult, %qb0, %n_queries : index
+      scf.if %qb0_ok {
+        %q = index.assume %qb0 [range(%qb0, 0, 511), lt(%qb0, %n_queries)] : index
+        %s0 = func.call @ggml_qsa_wmma_heads(%eb0, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk0 {
+          view.store %s0, %dst[%q, %b0] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s1 = func.call @ggml_qsa_wmma_heads(%eb1, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk1 {
+          view.store %s1, %dst[%q, %b1] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s2 = func.call @ggml_qsa_wmma_heads(%eb2, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk2 {
+          view.store %s2, %dst[%q, %b2] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s3 = func.call @ggml_qsa_wmma_heads(%eb3, %c0) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk3 {
+          view.store %s3, %dst[%q, %b3] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+      }
+      %qb1 = index.add %q_half, %c6 : index
+      %qb1_ok = index.cmp ult, %qb1, %n_queries : index
+      scf.if %qb1_ok {
+        %q = index.assume %qb1 [range(%qb1, 0, 511), lt(%qb1, %n_queries)] : index
+        %s0 = func.call @ggml_qsa_wmma_heads(%eb0, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk0 {
+          view.store %s0, %dst[%q, %b0] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s1 = func.call @ggml_qsa_wmma_heads(%eb1, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk1 {
+          view.store %s1, %dst[%q, %b1] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s2 = func.call @ggml_qsa_wmma_heads(%eb2, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk2 {
+          view.store %s2, %dst[%q, %b2] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+        %s3 = func.call @ggml_qsa_wmma_heads(%eb3, %c4) : (vector<8xf32>, index) -> (f32)
+        scf.if %bk3 {
+          view.store %s3, %dst[%q, %b3] : f32, view<[%n_queries]x[%n_blocks]xf32>
+        }
+      }
+    }
+  }
+  kernel.return
+}

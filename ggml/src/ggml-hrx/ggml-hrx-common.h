@@ -130,6 +130,8 @@ struct ggml_backend_hrx_context {
     // Grow-only device scratch for op partial results. Old buffers stay alive until the context is freed.
     std::vector<ggml_backend_buffer_t> scratch;
     ggml_tensor                        scratch_tensor = {};
+    // Offset (in halves) of the expert rows that the next HC combine sums. Valid only between the two fusions of ggml_hrx_moe_deferred.
+    int64_t                            moe_rows = -1;
     ggml_hrx_fa_cls_slot               fa_cls_slots[4] = {};
     uint64_t                           fa_cls_clock = 0;
     std::vector<ggml_backend_buffer_t> fa_cls_buffers;

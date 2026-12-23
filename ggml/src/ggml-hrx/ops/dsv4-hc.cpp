@@ -468,6 +468,15 @@ static bool ggml_hrx_hc_shared_match(const ggml_cgraph * g, int i, const ggml_te
     return true;
 }
 
+const ggml_tensor * ggml_hrx_hc_shared_moe(const ggml_cgraph * g, int i) {
+    const ggml_tensor * n = g->nodes[i];
+    ggml_hrx_hc_gate gate;
+    ggml_hrx_hc_shared shared;
+    std::vector<int> chain;
+    ggml_hrx_hc_match_gate(g, i, n, gate, &chain);
+    return n->ne[0] == 2048 && ggml_hrx_hc_shared_match(g, i, n, chain, shared) ? shared.moe : nullptr;
+}
+
 // On gfx1151, breaking the 16 KiB stride cut a 4096-token HC step from 3.25 to 2.37 ms.
 // The packed stream has room for 16384 BF16 values per token in the F32 allocation.
 static constexpr int64_t GGML_HRX_HC_PAD = 128;
@@ -566,7 +575,7 @@ static int ggml_hrx_fuse_dsv4_hc_post_norm_impl(ggml_backend_hrx_context * ctx, 
     if (deferred && !experts) {
         ggml_hrx_kernel_desc sd = desc;
         if (could_fuse_shared) {
-            sd.symbol = "ggml_dsv4_hc_post_inv_rms_shared";
+            sd.symbol = ggml_hrx_moe_deferred(ctx, i) ? "ggml_dsv4_hc_post_inv_rms_shared8" : "ggml_dsv4_hc_post_inv_rms_shared";
         }
         kernel = ggml_hrx_get_kernel(ctx->device, sd);
     }
@@ -596,8 +605,18 @@ static int ggml_hrx_fuse_dsv4_hc_post_norm_impl(ggml_backend_hrx_context * ctx, 
             int64_t hs[GGML_MAX_DIMS];
             ggml_hrx_elem_strides(shared.moe, ms);
             ggml_hrx_elem_strides(shared.shared, hs);
-            args.insert(args.end(), {ms[1], ggml_hrx_hc_span(shared.moe), hs[1], ggml_hrx_hc_span(shared.shared), ggml_hrx_hc_span(shared.gate)});
-            bindings = {shared.moe, shared.shared, shared.gate};
+            const ggml_tensor * moe = shared.moe;
+            int64_t moe_at = ms[1];
+            int64_t moe_span = ggml_hrx_hc_span(moe);
+            if (ggml_hrx_moe_deferred(ctx, i)) {
+                GGML_ASSERT(ctx->moe_rows >= 0);
+                moe = ggml_hrx_scratch(ctx, 0);
+                moe_at = ctx->moe_rows;
+                moe_span = moe_at + 8 * ne0 * n->ne[2];
+                ctx->moe_rows = -1;
+            }
+            args.insert(args.end(), {moe_at, moe_span, hs[1], ggml_hrx_hc_span(shared.shared), ggml_hrx_hc_span(shared.gate)});
+            bindings = {moe, shared.shared, shared.gate};
         } else {
             args.insert(args.end(), {xs[1], ggml_hrx_hc_span(x)});
             bindings.push_back(x);

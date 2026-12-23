@@ -124,6 +124,7 @@ class ServerProcess:
     cache_ram: int | None = None
     ctx_checkpoints_dir: str | None = None
     ctx_checkpoints_ram: int | None = None
+    checkpoint_min_step: int | None = None
     override_kv: str | None = None
     no_cache_idle_slots: bool = False
     log_path: str | None = None
@@ -313,6 +314,8 @@ class ServerProcess:
             server_args.extend(["--ctx-checkpoints-dir", self.ctx_checkpoints_dir])
         if self.ctx_checkpoints_ram is not None:
             server_args.extend(["--ctx-checkpoints-ram", self.ctx_checkpoints_ram])
+        if self.checkpoint_min_step is not None:
+            server_args.extend(["--checkpoint-min-step", self.checkpoint_min_step])
         if self.override_kv:
             server_args.extend(["--override-kv", self.override_kv])
         if self.no_cache_idle_slots:

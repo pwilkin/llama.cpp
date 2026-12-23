@@ -846,3 +846,35 @@ def test_completion_checkpoint_kept_after_restore():
     for suffix in suffixes[1:]:
         assert len(suffix) > server.n_ubatch + 4
         assert cache_n(prefix + suffix) == len(prefix) - 1
+
+
+# below --checkpoint-min-step, only the checkpoint 4 tokens before the end of the prompt is created
+def test_completion_checkpoint_min_position():
+    global server
+    server = ServerPreset.tinygemma3()
+    server.n_slots = 1
+    server.n_batch = 16
+    server.n_ubatch = 16
+    server.cache_ram = 0
+    server.temperature = 0.0
+    server.checkpoint_min_step = 40
+    server.start()
+
+    def cache_n(prompt):
+        res = server.make_request("POST", "/completion", data={
+            "prompt": prompt,
+            "n_predict": 1,
+            "cache_prompt": True,
+        })
+        assert res.status_code == 200
+        return res.body["timings"]["cache_n"]
+
+    # the first prompt has a checkpoint n_suffix tokens before its end, if it is allowed there
+    for first, n_prefix, n_suffix, n_cached in [
+        (1000, 39, server.n_batch, 0),
+        (1200, 40, server.n_batch, 39),
+        (1400, 39, 4, 38),
+    ]:
+        prefix = list(range(first, first + n_prefix))
+        cache_n(prefix + list(range(2000, 2000 + n_suffix)))
+        assert cache_n(prefix + list(range(3000, 3030))) == n_cached

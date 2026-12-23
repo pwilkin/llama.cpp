@@ -200,6 +200,10 @@ int  ggml_hrx_fuse(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, i
 constexpr int GGML_HRX_HC_READ_BF16  = 1;
 constexpr int GGML_HRX_HC_WRITE_BF16 = 2;
 int ggml_hrx_hc_streams(const ggml_backend_hrx_context * ctx, int i);
+int  ggml_hrx_fuse_router_gate(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
+bool ggml_hrx_moe_deferred(const ggml_backend_hrx_context * ctx, int i);
+const ggml_tensor * ggml_hrx_moe_glu_sum(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i);
+const ggml_tensor * ggml_hrx_hc_shared_moe(const ggml_cgraph * g, int i);
 bool ggml_hrx_gdn_packed(const ggml_backend_hrx_context * ctx, int i);
 bool ggml_hrx_gdn_can_pack(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, const ggml_tensor * panel);
 // True if a later fusion computes node i. Then node i does not run.

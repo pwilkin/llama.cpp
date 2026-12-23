@@ -262,35 +262,31 @@ func.def inline @ggml_qsa_quad_q16(%q_view: view<[%q_span]xf32>, %q_span: index,
 // Online softmax of one 16-key chunk in the transposed layout: the lane holds keys 2i + parity of its query-head column.
 // masks: 4 cell bits of the lane's query for each block of the chunk. Masked keys get P = 0 and do not move the max.
 // Returns the new max and sum, the rescale of the old state, and P as the rhs fragment of the lane's column.
-func.def inline @ggml_qsa_quad_softmax(%raw: vector<8xf32>, %masks: vector<4xi32>, %parity: index, %old_max: f32, %old_sum: f32) -> (f32, f32, f32, vector<16xf16>) {
+func.def inline @ggml_qsa_quad_softmax(%raw: vector<8xf32>, %masks: vector<4xi32>, %shift: i32, %old_max: f32, %old_sum: f32) -> (f32, f32, f32, vector<16xf16>) {
   %c16_32 = scalar.constant 16 : i32
   %c32_32 = scalar.constant 32 : i32
-  %neg_inf = scalar.constant -1e+30 : f32
-  %c0_f32 = scalar.constant 0.0 : f32
+  // The running max starts at -1e30. Masked cells have zero weight even if the whole first chunk is masked.
+  %neg_inf = scalar.constant -inf : f32
   %c0_i32 = scalar.constant 0 : i32
   %c1_i32 = scalar.constant 1 : i32
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
   %c2 = index.constant 2 : index
   %c8 = index.constant 8 : index
-  %par32 = index.cast %parity : index to i32
-  %masked, %okv = scf.for %i = [%c0 to %c8 step %c1](%mv = %raw : vector<8xf32>, %ov = %c0_i32 : i32) -> (vector<8xf32>, i32) unroll {
+  %masked = scf.for %i = [%c0 to %c8 step %c1](%mv = %raw : vector<8xf32>) -> (vector<8xf32>) unroll {
     %slot = index.div %i, %c2 : index
     %pair = index.rem %i, %c2 : index
     %mword = vector.extract %masks[%slot] : vector<4xi32> -> i32
     %p2 = index.add %pair, %pair : index
     %p2_32 = index.cast %p2 : index to i32
-    %bit_pos = scalar.addi %p2_32, %par32 : i32
+    %bit_pos = scalar.addi %p2_32, %shift : i32
     %sh = scalar.shrui %mword, %bit_pos : i32
     %bit = scalar.andi %sh, %c1_i32 : i32
     %ok = scalar.cmpi ne, %bit, %c0_i32 : i32
     %rv = vector.extract %raw[%i] : vector<8xf32> -> f32
     %sel = scf.select %ok, %rv, %neg_inf : f32
     %nmv = vector.insert %sel into %mv[%i] : f32, vector<8xf32>
-    %i32 = index.cast %i : index to i32
-    %bsh = scalar.shli %bit, %i32 : i32
-    %nov = scalar.ori %ov, %bsh : i32
-    scf.yield %nmv, %nov : vector<8xf32>, i32
+    scf.yield %nmv : vector<8xf32>
   }
   %v0 = vector.extract %masked[0] : vector<8xf32> -> f32
   %v1 = vector.extract %masked[1] : vector<8xf32> -> f32
@@ -313,15 +309,10 @@ func.def inline @ggml_qsa_quad_softmax(%raw: vector<8xf32>, %masks: vector<4xi32
   %dm = scalar.subf %old_max, %new_max : f32
   %alpha = scalar.expf<afn> %dm : f32
   %w = scf.for %i = [%c0 to %c8 step %c1](%wv = %raw : vector<8xf32>) -> (vector<8xf32>) unroll {
-    %i32 = index.cast %i : index to i32
-    %sh = scalar.shrui %okv, %i32 : i32
-    %bit = scalar.andi %sh, %c1_i32 : i32
-    %ok = scalar.cmpi ne, %bit, %c0_i32 : i32
     %rv = vector.extract %masked[%i] : vector<8xf32> -> f32
     %df = scalar.subf %rv, %new_max : f32
     %ew = scalar.expf<afn> %df : f32
-    %wz = scf.select %ok, %ew, %c0_f32 : f32
-    %nwv = vector.insert %wz into %wv[%i] : f32, vector<8xf32>
+    %nwv = vector.insert %ew into %wv[%i] : f32, vector<8xf32>
     scf.yield %nwv : vector<8xf32>
   }
   %w0 = vector.extract %w[0] : vector<8xf32> -> f32
@@ -343,10 +334,19 @@ func.def inline @ggml_qsa_quad_softmax(%raw: vector<8xf32>, %masks: vector<4xi32
   %s_blk = scalar.addf %s_loc, %s_peer : f32
   %new_sum = scalar.fmaf %old_sum, %alpha, %s_blk : f32
   %w_f16 = vector.fptrunc %w : vector<8xf32> to vector<8xf16>
+  %words = vector.bitcast %w_f16 : vector<8xf16> to vector<4xi32>
+  %four = index.constant 4 : index
+  %remote = scf.for %i = [%c0 to %four step %c1](%acc = %words : vector<4xi32>) -> (vector<4xi32>) unroll {
+    %word = vector.extract %words[%i] : vector<4xi32> -> i32
+    %peer, %u2 = kernel.subgroup.shuffle<xor> %word, %c16_32, %c32_32 : i32, i32, i32
+    %next = vector.insert %peer into %acc[%i] : i32, vector<4xi32>
+    scf.yield %next : vector<4xi32>
+  }
+  %other = vector.bitcast %remote : vector<4xi32> to vector<8xf16>
   %zero_16 = vector.splatf 0.0 : vector<16xf16>
   %out_p = scf.for %i = [%c0 to %c8 step %c1](%acc = %zero_16 : vector<16xf16>) -> (vector<16xf16>) unroll {
     %e = vector.extract %w_f16[%i] : vector<8xf16> -> f16
-    %ep, %u2 = kernel.subgroup.shuffle<xor> %e, %c16_32, %c32_32 : f16, i32, i32
+    %ep = vector.extract %other[%i] : vector<8xf16> -> f16
     %i2 = index.add %i, %i : index
     %i2p1 = index.add %i2, %c1 : index
     %a1 = vector.insert %e into %acc[%i2] : f16, vector<16xf16>
@@ -354,24 +354,6 @@ func.def inline @ggml_qsa_quad_softmax(%raw: vector<8xf32>, %masks: vector<4xi32
     scf.yield %a2 : vector<16xf16>
   }
   func.return %new_max, %new_sum, %alpha, %out_p : f32, f32, f32, vector<16xf16>
-}
-
-func.def inline @ggml_qsa_quad_masks(%e: vector<4xi32>, %shift: i32) -> (vector<4xi32>) {
-  %c15 = scalar.constant 15 : i32
-  %e0 = vector.extract %e[0] : vector<4xi32> -> i32
-  %e1 = vector.extract %e[1] : vector<4xi32> -> i32
-  %e2 = vector.extract %e[2] : vector<4xi32> -> i32
-  %e3 = vector.extract %e[3] : vector<4xi32> -> i32
-  %x0 = scalar.shrui %e0, %shift : i32
-  %x1 = scalar.shrui %e1, %shift : i32
-  %x2 = scalar.shrui %e2, %shift : i32
-  %x3 = scalar.shrui %e3, %shift : i32
-  %m0 = scalar.andi %x0, %c15 : i32
-  %m1 = scalar.andi %x1, %c15 : i32
-  %m2 = scalar.andi %x2, %c15 : i32
-  %m3 = scalar.andi %x3, %c15 : i32
-  %r = vector.from_elements %m0, %m1, %m2, %m3 : vector<4xi32>
-  func.return %r : vector<4xi32>
 }
 
 // One 16-channel group of O for the 2 queries x 8 heads of a fragment: divide by l, transpose through the wave's LDS tile,
@@ -531,7 +513,9 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_ext_qsa_quad") @ggml_fla
   %tokA = index.min %tokA_r, %q_last : index
   %tokB = index.min %tokB_r, %q_last : index
   // The 4 cell bits of the lane's query in the entry masks.
-  %qA_sh = scf.select %is_q1, %c4_i32, %c0_i32 : i32
+  %par32 = index.cast %parity : index to i32
+  %q_idx = scf.select %is_q1, %c4_i32, %c0_i32 : i32
+  %qA_sh = scalar.addi %q_idx, %par32 : i32
   %qB_sh = scalar.addi %qA_sh, %c8_i32 : i32
 
   %wave_half_base = index.mul %sw, %c4 : index
@@ -693,8 +677,7 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_ext_qsa_quad") @ggml_fla
       %sum2 = vector.addf %sum1, %sw2 : vector<8xf32>
       %sw3 = vector.load %scA_v[%c3, %lane, %c0] : view<4x32x8xf32> -> vector<8xf32>
       %sum3 = vector.addf %sum2, %sw3 : vector<8xf32>
-      %mk = func.call @ggml_qsa_quad_masks(%e4, %qA_sh) : (vector<4xi32>, i32) -> (vector<4xi32>)
-      %m1, %l1, %al, %pf16 = func.call @ggml_qsa_quad_softmax(%sum3, %mk, %parity, %cmA, %clA) : (vector<8xf32>, vector<4xi32>, index, f32, f32) -> (f32, f32, f32, vector<16xf16>)
+      %m1, %l1, %al, %pf16 = func.call @ggml_qsa_quad_softmax(%sum3, %e4, %qA_sh, %cmA, %clA) : (vector<8xf32>, vector<4xi32>, i32, f32, f32) -> (f32, f32, f32, vector<16xf16>)
       scf.if %is_p0 { vector.store %pf16, %hiA_v[%r, %c0] : vector<16xf16>, view<16x16xf16> }
       view.store %al, %alA_v[%lane] : f32, view<32xf32>
       scf.yield %m1, %l1 : f32, f32
@@ -707,8 +690,7 @@ kernel.def target(@ggml_wave32) export("ggml_flash_attn_ext_qsa_quad") @ggml_fla
       %sum2 = vector.addf %sum1, %sw2 : vector<8xf32>
       %sw3 = vector.load %scB_v[%c3, %lane, %c0] : view<4x32x8xf32> -> vector<8xf32>
       %sum3 = vector.addf %sum2, %sw3 : vector<8xf32>
-      %mk = func.call @ggml_qsa_quad_masks(%e4, %qB_sh) : (vector<4xi32>, i32) -> (vector<4xi32>)
-      %m1, %l1, %al, %pf16 = func.call @ggml_qsa_quad_softmax(%sum3, %mk, %parity, %cmB, %clB) : (vector<8xf32>, vector<4xi32>, index, f32, f32) -> (f32, f32, f32, vector<16xf16>)
+      %m1, %l1, %al, %pf16 = func.call @ggml_qsa_quad_softmax(%sum3, %e4, %qB_sh, %cmB, %clB) : (vector<8xf32>, vector<4xi32>, i32, f32, f32) -> (f32, f32, f32, vector<16xf16>)
       scf.if %is_p0 { vector.store %pf16, %hiB_v[%r, %c0] : vector<16xf16>, view<16x16xf16> }
       view.store %al, %alB_v[%lane] : f32, view<32xf32>
       scf.yield %m1, %l1 : f32, f32

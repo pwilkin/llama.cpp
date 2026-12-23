@@ -2031,7 +2031,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_top_k(
 
     if (cache_only) {
         // set_input still fills these tensors. Views make the allocator check their sizes as the cache grows; unused leaves are not checked.
-        for (ggml_tensor * t : { inp->cell_blk, inp->blk_cells, inp->blk_pos, inp->bias, inp->tail_idxs }) {
+        // The F32 bias (n_tokens x n_blocks) stays unallocated and set_input skips it: nothing here reads it.
+        for (ggml_tensor * t : { inp->cell_blk, inp->blk_cells, inp->blk_pos, inp->compact ? inp->bias : nullptr, inp->tail_idxs }) {
             if (t) {
                 ggml_build_forward_expand(gf, ggml_view_1d(ctx0, t, ggml_nelements(t), 0));
             }
@@ -3039,6 +3040,20 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
         }
     }
 
+    // Prefill: run the shared expert first, so that the routed sum and the combine that reads it are neighbors.
+    static const bool shexp_first = [] {
+        const char * v = getenv("LLAMA_HRX_SHEXP_FIRST");
+        return v && strcmp(v, "1") == 0;
+    }();
+    ggml_tensor * shexp_out = nullptr;
+    if (shexp_first && shexp_act && shared_gate == nullptr && n_tokens >= 256 && loras->empty()) {
+        shexp_out = build_lora_mm(model.layers[il].ffn_down_shexp, shexp_act, model.layers[il].ffn_down_shexp_s);
+        ggml_build_forward_expand(gf, shexp_out);
+        shared_gate = build_lora_mm(model.layers[il].ffn_gate_inp_shexp, cur);
+        cb(shared_gate, "shared_expert_gate", il);
+        ggml_build_forward_expand(gf, shared_gate);
+    }
+
     // From this layer on, a prefill router may take the split-input matrix-op kernel (GGML_HRX_ROUTER_SPLIT).
     static const char * router_split_min = std::getenv("LLAMA_HRX_ROUTER_SPLIT_MIN_LAYER");
     ggml_tensor * router_logits = nullptr;
@@ -3067,7 +3082,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
 
     // shared experts, as in the Qwen3Next reference
     if (model.layers[il].ffn_up_shexp != nullptr) {
-        ggml_tensor * ffn_shexp = shexp_act ?
+        ggml_tensor * ffn_shexp = shexp_out ? shexp_out : shexp_act ?
             build_lora_mm(model.layers[il].ffn_down_shexp, shexp_act, model.layers[il].ffn_down_shexp_s) :
             build_ffn(cur,
                 model.layers[il].ffn_up_shexp, NULL, model.layers[il].ffn_up_shexp_s,
