@@ -42,7 +42,11 @@ struct llama_ple_disk {
 
     bool page_cached() const; // false when reads bypass the page cache (O_DIRECT)
 
-    // LLAMA_PLE_PRELOAD=1: the anonymous mapping that holds the whole table and the offset of row 0 in it.
+    // read the whole table into RAM in the background; call it before the first gather
+    // reserve > 0: only when the free memory holds the table and this many bytes more
+    void preload(size_t reserve);
+
+    // after preload(): the anonymous mapping that holds the whole table and the offset of row 0 in it.
     // Waits up to wait_ms for the background read to finish; false if there is no preload or it is not done.
     bool preloaded(uint8_t ** map, size_t * len, size_t * row0, int64_t wait_ms) const;
 

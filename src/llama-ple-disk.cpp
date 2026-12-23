@@ -95,12 +95,14 @@ struct llama_ple_disk::impl {
     std::atomic<size_t>      next{0};
     bool                     stop    = false;
 
-    // LLAMA_PLE_PRELOAD=1: the whole table is read once into anonymous (huge-page) RAM by background threads; once
+    // preload(): the whole table is read once into anonymous (huge-page) RAM by background threads; once
     // complete, gathers dequantize straight from it (no syscalls, no cold reads)
     uint8_t *           full_map   = nullptr;   // mmap base (page aligned, covers the aligned span of the table)
     size_t              full_len   = 0;
     const uint8_t *     full_rows  = nullptr;   // row 0 of the table inside full_map
     std::atomic<bool>   full_ready{false};
+    std::atomic<bool>   full_done{false};       // the read ended, also when it failed
+    std::atomic<bool>   full_stop{false};
     std::thread         full_loader;
 
     bool                   file_map_pending = false;
@@ -167,15 +169,11 @@ struct llama_ple_disk::impl {
             n_threads = std::max(1, atoi(e));
         }
 
-        if (getenv("LLAMA_PLE_PRELOAD") && atoi(getenv("LLAMA_PLE_PRELOAD")) != 0) {
-            start_preload();
-        } else {
 #if defined(__linux__)
-            // IQ4_NL's dequantizer reads aligned half scales.
-            file_map_pending = p.buffered_map && !p.direct_io && !direct && !coded && type == GGML_TYPE_IQ4_NL &&
-                    offs % alignof(uint16_t) == 0 && rs % alignof(uint16_t) == 0;
+        // IQ4_NL's dequantizer reads aligned half scales.
+        file_map_pending = p.buffered_map && !p.direct_io && !direct && !coded && type == GGML_TYPE_IQ4_NL &&
+                offs % alignof(uint16_t) == 0 && rs % alignof(uint16_t) == 0;
 #endif
-        }
         if (p.cache_bytes >= rs) {
             size_t n = p.cache_bytes / rs;
             n_slots = 1;
@@ -191,6 +189,7 @@ struct llama_ple_disk::impl {
 
     ~impl() {
 #if !defined(_WIN32)
+        full_stop = true;
         if (full_loader.joinable()) {
             full_loader.join();
         }
@@ -240,11 +239,35 @@ struct llama_ple_disk::impl {
 #endif
     }
 
-    void start_preload() {
+    static size_t mem_available() {
+        size_t kib = 0;
+#if defined(__linux__)
+        if (FILE * f = fopen("/proc/meminfo", "r")) {
+            char line[256];
+            while (fgets(line, sizeof(line), f) && sscanf(line, "MemAvailable: %zu kB", &kib) != 1) {}
+            fclose(f);
+        }
+#endif
+        return kib * 1024;
+    }
+
+    void start_preload(size_t reserve) {
+        if (full_map != nullptr) {
+            return;
+        }
         const size_t pg   = 4096;
         const off_t  a0   = (off_t) offs & ~(off_t) (pg - 1);
         const size_t need = (size_t) ((off_t) offs - a0) + (size_t) nrows * rs;
         full_len = ((need + (2u << 20) - 1) / (2u << 20)) * (2u << 20);
+        if (reserve > 0) {
+            const size_t avail = mem_available();
+            if (avail < full_len || avail - full_len < reserve) {
+                LLAMA_LOG_WARN("llama_ple_disk: %.1f GiB of free memory is too little to load the table (%.2f GiB), it stays on disk\n",
+                    avail / (1024.0 * 1024.0 * 1024.0), full_len / (1024.0 * 1024.0 * 1024.0));
+                full_len = 0;
+                return;
+            }
+        }
         void * m = ple_map_anon(full_len);
         if (m == nullptr) {
             LLAMA_LOG_WARN("llama_ple_disk: preload mmap of %zu bytes failed (%s)\n", full_len, strerror(errno));
@@ -256,6 +279,7 @@ struct llama_ple_disk::impl {
         madvise(full_map, full_len, MADV_HUGEPAGE);   // 2 MiB pages: 27 GB of 4 KiB pages would fragment the GTT pool
 #endif
         full_rows = full_map + ((off_t) offs - a0);
+        file_map_pending = false;
         const std::string path = fname;
         full_loader = std::thread([this, path, a0, need]() {
             const auto t0 = std::chrono::steady_clock::now();
@@ -269,6 +293,7 @@ struct llama_ple_disk::impl {
             }
             if (dfd < 0) {
                 LLAMA_LOG_WARN("llama_ple_disk: preload open failed (%s)\n", strerror(errno));
+                full_done = true;
                 return;
             }
             const size_t chunk = 64u << 20;
@@ -278,7 +303,7 @@ struct llama_ple_disk::impl {
             auto reader = [&]() {
                 for (;;) {
                     const size_t c = next_chunk.fetch_add(1);
-                    if (c >= n_chunks || failed) {
+                    if (c >= n_chunks || failed || full_stop) {
                         break;
                     }
                     size_t len = std::min(chunk, need - c * chunk);
@@ -309,11 +334,19 @@ struct llama_ple_disk::impl {
                 t.join();
             }
             close(dfd);
+            if (full_stop) {
+                return;
+            }
             if (failed) {
                 LLAMA_LOG_WARN("llama_ple_disk: preload of %s failed, staying on pread\n", path.c_str());
+#if defined(MADV_DONTNEED)
+                madvise(full_map, full_len, MADV_DONTNEED);
+#endif
+                full_done = true;
                 return;
             }
             full_ready = true;
+            full_done  = true;
             LLAMA_LOG_INFO("llama_ple_disk: preloaded %.2f GiB in %.1f s (%s)\n", need / (1024.0 * 1024.0 * 1024.0),
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), dio ? "direct" : "buffered");
             if (getenv("LLAMA_PLE_STATS")) {
@@ -644,12 +677,20 @@ void llama_ple_disk::prefetch(const int32_t * idx, size_t n) const {
 bool llama_ple_disk::page_cached() const { return !pimpl->direct; }
 ggml_type llama_ple_disk::type() const { return pimpl->type; }
 
+void llama_ple_disk::preload(size_t reserve) {
+#if defined(_WIN32)
+    GGML_UNUSED(reserve);
+#else
+    pimpl->start_preload(reserve);
+#endif
+}
+
 bool llama_ple_disk::preloaded(uint8_t ** map, size_t * len, size_t * row0, int64_t wait_ms) const {
     const auto & d = *pimpl;
     if (d.full_map == nullptr) {
         return false;
     }
-    for (int64_t t = 0; !d.full_ready.load(std::memory_order_acquire) && t < wait_ms; t += 10) {
+    for (int64_t t = 0; !d.full_done.load(std::memory_order_acquire) && t < wait_ms; t += 10) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     if (!d.full_ready.load(std::memory_order_acquire)) {

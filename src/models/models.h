@@ -2907,7 +2907,7 @@ struct llama_model_qwen4exp : public llama_model_base {
     ggml_tensor * ple_exl3_bias = nullptr;
     int32_t       ple_exl3_k    = 0;
 
-    // HRX: the preloaded n-gram table (LLAMA_PLE_PRELOAD=1) imported as one HRX buffer, so the graph
+    // HRX: the preloaded n-gram table (see load_ple_table) imported as one HRX buffer, so the graph
     // gathers its rows on the GPU; nullptr when not preloaded or not available. The first call waits for the preload.
     ggml_tensor * ple_device_table() const;
     bool reads_device_drafts() const override;
@@ -2938,6 +2938,9 @@ struct llama_model_qwen4exp : public llama_model_base {
     ggml_tensor * ple_conv_f32(const ggml_tensor * w) const;
     std::map<const ggml_tensor *, ggml_tensor *> ple_conv_f32_twins;
     std::vector<std::pair<ggml_context_ptr, ggml_backend_buffer_ptr>> ple_conv_f32_bufs;
+
+    // start to read the PLE table into RAM where the GPU gathers from it
+    void load_ple_table();
 
     // the PLE rows of the batch gathered one ubatch ahead on a worker thread (LLAMA_PLE_ASYNC=0: page-cache advice only)
     void prefetch_begin(std::unique_ptr<llama_model_prefetch> & state, const llama_batch & batch, uint32_t n_ubatch) const override;

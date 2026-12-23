@@ -230,6 +230,17 @@ void llama_model_qwen4exp::load_arch_hparams(llama_model_loader & ml) {
     }
 }
 
+// a meta device has no backend reg
+static bool qwen4exp_dev_is_hrx(ggml_backend_dev_t dev) {
+    ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+    return reg != nullptr && strcmp(ggml_backend_reg_name(reg), "HRX") == 0;
+}
+
+// HRX gathers the rows of a table in RAM: 10.73 GiB for the 35B. Flash-Next keeps its 27 GB on disk.
+static bool qwen4exp_ple_in_ram(const llama_model & model, ggml_type type) {
+    return model.type == LLM_TYPE_35B_A3B && type == GGML_TYPE_IQ4_NL && qwen4exp_dev_is_hrx(model.dev_output());
+}
+
 void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
     LLAMA_LOAD_LOCALS;
 
@@ -300,6 +311,13 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
                                                 ple_name.c_str(), ple_w->tensor->ne[1], ple_rows));
             }
             ple_rows = ple_w->tensor->ne[1];
+        }
+
+        // auto means demand paging on the host: too slow where the table belongs in RAM for the gathers of HRX
+        const char * env_preload = getenv("LLAMA_PLE_PRELOAD");
+        if (params.lazy_mode == LLAMA_LAZY_MODE_AUTO && ple_w && ple_w->idx < ml.fnames.size() &&
+            qwen4exp_ple_in_ram(*this, ple_w->tensor->type) && (env_preload == nullptr || atoi(env_preload) != 0)) {
+            params.lazy_mode = LLAMA_LAZY_MODE_DIRECT;
         }
 
         // --lazy-mode on-direct: the tensor is counted as created but never allocated, mapped or read; each
@@ -807,6 +825,7 @@ bool llama_model_qwen4exp::load_tensors(llama_model_loader & ml) {
     if (!ml.no_alloc) {
         load_bf16_twins();
         load_ple_conv_f32();
+        load_ple_table();
     }
     return true;
 }
@@ -879,10 +898,18 @@ ggml_tensor * llama_model_qwen4exp::bf16_twin(const ggml_tensor * w) const {
     return it == bf16_twins.end() ? nullptr : it->second;
 }
 
-// a meta device has no backend reg
-static bool qwen4exp_dev_is_hrx(ggml_backend_dev_t dev) {
-    ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
-    return reg != nullptr && strcmp(ggml_backend_reg_name(reg), "HRX") == 0;
+// LLAMA_PLE_PRELOAD=0 keeps the table on disk, 1 loads it for every model and backend that reads it with on-direct
+void llama_model_qwen4exp::load_ple_table() {
+    if (!ple_disk) {
+        return;
+    }
+    if (const char * e = getenv("LLAMA_PLE_PRELOAD")) {
+        if (atoi(e) != 0) {
+            ple_disk->preload(0);
+        }
+    } else if (qwen4exp_ple_in_ram(*this, ple_disk->type())) {
+        ple_disk->preload((size_t) 8 << 30); // room for the KV cache and the compute buffers
+    }
 }
 
 // HRX decode reads conv taps one at a time. A transposed f32 twin makes each tap a contiguous row, so the
@@ -3619,7 +3646,7 @@ ggml_tensor * llama_model_qwen4exp::ple_device_table() const {
         size_t    len  = 0;
         size_t    row0 = 0;
         if (!ple_disk->preloaded(&map, &len, &row0, 300000)) {
-            LLAMA_LOG_INFO("%s: the PLE table is not preloaded (LLAMA_PLE_PRELOAD=1), gathering on the host\n", __func__);
+            LLAMA_LOG_INFO("%s: the PLE table is not in RAM (LLAMA_PLE_PRELOAD=1 loads it), gathering on the host\n", __func__);
             return;
         }
         ggml_backend_buffer_t buf = fn(dev, map, len);
