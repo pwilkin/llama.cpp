@@ -17,14 +17,18 @@ static inline bool qsa_hrx_prefill_start(llama_pos pos) {
 
 // Leave the final short chunk to split_equal so the rollback tail stays together.
 static inline uint32_t qsa_hrx_prefill_limit(uint32_t limit, uint32_t remaining, uint32_t keep, bool aligned) {
-    if (!aligned || remaining < 8192) {
+    if (!aligned || remaining <= 4096) {
         return 4096;
     }
-    uint32_t count = std::min(limit, remaining) / 4096 * 4096;
+    uint32_t count = remaining <= limit ? remaining : limit / 4096 * 4096;
+    // the last attention strip needs at least 256 queries for the wide kernels
+    if (count % 4096 < 256) {
+        count -= count % 4096;
+    }
     if (remaining > count && remaining - count < keep) {
         count -= 4096;
     }
-    return count;
+    return std::max(count, 4096u);
 }
 
 // compact (maskless) visibility: each query reads the block row of its first seq id, as the attention mask does.

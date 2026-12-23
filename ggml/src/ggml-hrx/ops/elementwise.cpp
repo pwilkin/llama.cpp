@@ -245,7 +245,7 @@ static ggml_hrx_kernel * ggml_hrx_attn_proj(ggml_backend_hrx_context * ctx, cons
     // gfx1151 gate + Q8 output projection: K64 cut time at 2048 and 4096 tokens but lost at 1024.
     // Keep the 4096-token BF16 projection when the prompt combines whole 4096-token chunks.
     static const bool wide = mode && std::strcmp(mode, "wide") == 0;
-    const bool whole = wide && mt.n >= 8192 && mt.n <= 16384 && mt.n % 4096 == 0;
+    const bool whole = wide && mt.n > 4096 && mt.n <= 16384 && (mt.n % 4096 == 0 || mt.n % 4096 >= 256);
     if (!mode || (!wide && std::strcmp(mode, "1")) || (mt.n != 2048 && mt.n != 4096 && !whole) || mt.e != 4096 ||
         ctx->npu || std::strcmp(ctx->device->arch->name, "gfx1151") || !ggml_hrx_only_used_by(g, mt.y, 1) ||
         (mt.y->flags & GGML_TENSOR_FLAG_INPUT) || mt.y->view_src ||
@@ -276,10 +276,14 @@ static ggml_hrx_kernel * ggml_hrx_attn_proj(ggml_backend_hrx_context * ctx, cons
 static bool ggml_hrx_attn_gate_strips(const ggml_cgraph * g, const ggml_tensor * x, int & pos, int cont,
                                       std::vector<const ggml_tensor *> & parts, std::vector<int> & joins) {
     if (!ggml_hrx_attn_gate_rows(x, 4096, x->ne[1]) || !ggml_is_contiguous(x) || !ggml_hrx_tensor_on_device(x) ||
-        x->ne[1] < 4096 || x->ne[1] % 4096 != 0 || ggml_hrx_offset(x) % 16) {
+        ggml_hrx_offset(x) % 16) {
         return false;
     }
-    if (x->ne[1] == 4096) {
+    if (x->ne[1] <= 4096) {
+        // the walk starts at the last strip, the only one that can be short
+        if (x->ne[1] < 4096 && !parts.empty()) {
+            return false;
+        }
         parts.push_back(x);
         return true;
     }
@@ -317,16 +321,17 @@ static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hr
         auto * kernel = ggml_hrx_get_kernel(ctx->device, desc);
         ggml_tensor gate = *mt.gate;
         ggml_tensor out = *stage;
-        gate.ne[2] = 4096;
-        out.ne[0] = out.nb[1] = out.nb[2] = out.nb[3] = 4096 * mt.e * sizeof(ggml_bf16_t);
         const std::vector<const ggml_tensor *> stage_writes = { &out };
         ctx->dispatch_writes = &stage_writes;
         size_t strip = 0;
         for (auto it = parts.rbegin(); it != parts.rend() && ok; ++it, ++strip) {
+            const int64_t rows = (*it)->ne[1];
+            gate.ne[2] = rows;
             gate.data = (char *) mt.gate->data + strip * 4096 * gate.nb[2];
-            out.data = (char *) stage->data + strip * out.ne[0];
-            ok = ggml_hrx_dispatch(ctx, kernel, { mt.e / 4, 4096 },
-                { mt.e, mt.gate_s1, mt.gate_s2, mt.e, mt.e, (int64_t) (ggml_nbytes(&gate) / 4), 4096 * mt.e, 4096 * mt.e },
+            out.data = (char *) stage->data + strip * 4096 * mt.e * sizeof(ggml_bf16_t);
+            out.ne[0] = out.nb[1] = out.nb[2] = out.nb[3] = rows * mt.e * sizeof(ggml_bf16_t);
+            ok = ggml_hrx_dispatch(ctx, kernel, { mt.e / 4, rows },
+                { mt.e, mt.gate_s1, mt.gate_s2, mt.e, mt.e, (int64_t) (ggml_nbytes(&gate) / 4), rows * mt.e, rows * mt.e },
                 { &gate, *it, &out });
         }
         ctx->dispatch_writes = &writes;
@@ -425,7 +430,7 @@ int ggml_hrx_fuse_attn_gate_sigmoid_mul(ggml_backend_hrx_context * ctx, const gg
         proj = nullptr;
     }
     std::vector<const ggml_tensor *> parts;
-    if (proj && mt.n >= 8192 && mt.x->op == GGML_OP_CONCAT) {
+    if (proj && mt.n > 4096 && mt.x->op == GGML_OP_CONCAT) {
         std::vector<int> joins;
         int pos = i - 1;
         if (ggml_hrx_attn_gate_strips(cgraph, mt.x, pos, own.front(), parts, joins)) {

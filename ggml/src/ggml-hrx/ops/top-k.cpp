@@ -213,7 +213,7 @@ bool ggml_hrx_supports_qsa_rank_bitmap(const ggml_hrx_device_context * dev, cons
            mask->type == GGML_TYPE_F16 && op->type == GGML_TYPE_I32 && ggml_is_vector(map) &&
            ggml_is_matrix(score) && ggml_is_matrix(mask) && ggml_is_matrix(op) &&
            ggml_is_contiguous(score) && ggml_is_contiguous(map) && ggml_is_contiguous(mask) && ggml_is_contiguous(op) &&
-           score->ne[0] >= 1 && score->ne[0] <= 16384 && (score->ne[1] >= 128 || (score->ne[1] >= 1 && score->ne[1] <= 4)) && score->ne[1] <= 512 &&
+           score->ne[0] >= 1 && score->ne[0] <= 16384 && score->ne[1] >= 1 && score->ne[1] <= 512 &&
            map->ne[0] >= 4096 && map->ne[0] <= 49152 && map->ne[0] % 256 == 0 &&
            mask->ne[0] == map->ne[0] && mask->ne[1] == score->ne[1] &&
            op->ne[0] == map->ne[0]/32 && op->ne[1] == score->ne[1];
@@ -245,7 +245,7 @@ bool ggml_hrx_op_qsa_rank_bitmap(ggml_backend_hrx_context * ctx, const ggml_tens
     const int64_t first = node->op_params[GGML_HRX_QSA_RANK_FIRST];
     const int64_t end = node->op_params[GGML_HRX_QSA_RANK_END];
     const bool linear = mode && std::strcmp(mode, "1") == 0 && node->op_params[rank_bitmap_visible_slot] &&
-            bias && score->ne[1] >= 128 && cells >= 8192 && score->ne[0]*4 == cells &&
+            bias && cells >= 8192 && score->ne[0]*4 == cells &&
             first > 0 && first + score->ne[1] - 1 <= end && end <= cells;
     static const char * blocks = std::getenv("GGML_HRX_QSA_RANK_LINEAR");
     if (linear && blocks && std::strcmp(blocks, "1") == 0) {

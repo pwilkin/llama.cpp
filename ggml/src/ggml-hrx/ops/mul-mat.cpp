@@ -926,11 +926,13 @@ int ggml_hrx_fuse_qsa_index_score(ggml_backend_hrx_context * ctx, const ggml_cgr
         return v && std::strcmp(v, "1") == 0;
     }();
     const auto max_cols = dev->tune->mul_mat_vec[GGML_TYPE_F32].max_cols;
+    // Only a batch of at least 128 queries sets the clip, so a short count with it is the last strip of that batch.
+    const bool last_strip = ggml_get_op_params_i32(mm, GGML_MUL_MAT_HRX_QSA_CLIP_BEGIN) > 0;
     const bool decode = sum && queries >= 1 && queries <= 4 && blocks >= 2048 && blocks % 64 == 0 &&
                         max_cols == 8 && ggml_hrx_mul_mat_vec_f_lanes(128) == 16;
     if (w->type != GGML_TYPE_F32 || x->type != GGML_TYPE_F32 || mm->type != GGML_TYPE_F32 ||
         w->ne[0] != 128 || x->ne[0] != 128 || blocks < 512 || blocks > (decode ? 16384 : 32768) ||
-        (!decode && queries < 128) || queries > 512 || 4 * queries != x->ne[1] ||
+        (!decode && queries < 128 && !last_strip) || queries > 512 || 4 * queries != x->ne[1] ||
         (!decode && x->ne[1] <= max_cols) || w->ne[0] <= GGML_HRX_MUL_MAT_SMALL_K ||
         !ggml_is_matrix(w) || !ggml_is_matrix(x) || !ggml_is_matrix(mm) ||
         !ggml_is_contiguous(w) || !ggml_is_contiguous(x) || !ggml_is_contiguous(mm) ||

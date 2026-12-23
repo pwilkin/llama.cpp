@@ -302,9 +302,14 @@ int main() {
     GGML_ASSERT(!qsa_hrx_prefill_start(16397));
     GGML_ASSERT(qsa_hrx_prefill_limit(16384, 16384, 4, false) == 4096);
     GGML_ASSERT(qsa_hrx_prefill_limit(16384, 16384, 4, true) == 16384);
-    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 15103, 4, true) == 12288);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 15103, 4, true) == 15103);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 31487, 4, true) == 16384);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 16387, 4, true) == 12288);
     GGML_ASSERT(qsa_hrx_prefill_limit(16384, 8195, 4, true) == 4096);
     GGML_ASSERT(qsa_hrx_prefill_limit(16384, 8196, 4, true) == 8192);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 8448, 4, true) == 8448);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 4099, 4, true) == 4096);
+    GGML_ASSERT(qsa_hrx_prefill_limit(16384, 4, 4, true) == 4096);
     GGML_ASSERT(qsa_hrx_prefill_limit(8192, 16384, 4, true) == 8192);
     qsa_cells linear(16);
     linear.add(0, 7, { 0 });

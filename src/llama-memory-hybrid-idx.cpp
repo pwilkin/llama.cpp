@@ -188,7 +188,7 @@ llama_memory_context_ptr llama_memory_hybrid_idx::init_batch(llama_batch_allocr 
     const bool wide = qsa_hrx_wide && !embd_all && batch.token && n_ubatch >= 8192 && n_ubatch <= 16384 &&
             get_mem_recr()->n_rs_seq < 4095 && mode && std::strcmp(mode, "wide") == 0;
     bool aligned = false;
-    if (wide && batch.n_tokens >= 8192 && batch.pos && qsa_hrx_prefill_start(batch.pos[0])) {
+    if (wide && batch.n_tokens > 4096 && batch.pos && qsa_hrx_prefill_start(batch.pos[0])) {
         const auto seq = batch.seq_id[0][0];
         const auto & cells = get_mem_attn()->get_cells(seq);
         aligned = cells.get_used() == uint32_t(batch.pos[0]) && cells.seq_is_linear(seq);

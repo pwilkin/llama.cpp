@@ -2092,7 +2092,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_top_k(
     if (exact_mode && std::strcmp(exact_mode, "1") == 0 && selected_mode && std::strcmp(selected_mode, "1") == 0 &&
         !tail_idxs && keep_index_on_hrx && blk_bias && r == 4 && hparams.indexer_top_k == 2048 &&
         n_kv >= 4096 && n_kv <= 49152 && n_kv % 256 == 0 && n_blocks <= 16384 &&
-        strip >= 128 && strip <= 512 && (n_tps % strip == 0 || n_tps % strip >= 128) && q_first == 0 &&
+        strip >= 128 && strip <= 512 && q_first == 0 &&
         cparams.causal_attn && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f &&
         n_tps >= 128 && n_tps <= 32768 && kq_mask->type == GGML_TYPE_F16 && ggml_is_contiguous(kq_mask) &&
         attn && attn->get_n_kv() == n_kv && attn->type_k() == GGML_TYPE_F16 && attn->type_v() == GGML_TYPE_F16 &&
@@ -2286,7 +2286,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_top_k(
         if (rank_bitmap) {
             auto * bitmap = rank_bitmap(ctx0, score, inp->cell_blk, query_mask, true);
             // The device mask requires a single contiguous text prefix. Graph reuse checks it again.
-            if (inp->device_mask && inp->device_bias && inp->clip_begin >= 0 && score_blocks*4 == n_kv && n_query >= 128) {
+            if (inp->device_mask && inp->device_bias && inp->clip_begin >= 0 && score_blocks*4 == n_kv) {
                 bitmap->op_params[GGML_HRX_QSA_RANK_FIRST] = inp->clip_begin + first + 1;
                 bitmap->op_params[GGML_HRX_QSA_RANK_END]   = inp->clip_begin + n_tps;
             }
@@ -2375,7 +2375,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
     auto * mm = v_cur->op == GGML_OP_RESHAPE ? v_cur->src[0] : nullptr;
     const bool split_v = append && wide_mode && std::strcmp(wide_mode, "wide") == 0 &&
             top_k->op_params[qsa_graph_bitmap_slot] == GGML_FLASH_ATTN_EXT_HRX_QSA_BITMAP_MARKER &&
-            v_cur->ne[2] == q_cur->ne[2] && v_cur->ne[2] >= 2*strip && v_cur->ne[2] <= 4*strip && v_cur->ne[2] % strip == 0 &&
+            v_cur->ne[2] == q_cur->ne[2] && v_cur->ne[2] > strip && v_cur->ne[2] <= 4*strip && (v_cur->ne[2] % strip == 0 || v_cur->ne[2] % strip >= 256) &&
             v_store->type == GGML_TYPE_F16 && v_store->op_params[GGML_SET_ROWS_HRX_Q8_CACHE_PARAM] != GGML_SET_ROWS_HRX_FUSED_V_MARKER &&
             v_idxs->ne[0] == v_cur->ne[2] && mm && mm->op == GGML_OP_MUL_MAT && mm->src[0]->type == GGML_TYPE_Q8_0 &&
             ggml_is_matrix(mm->src[1]) && ggml_is_contiguous(mm->src[1]);
@@ -2475,24 +2475,25 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
                         // Append V only when its queries run, until the kernel ignores masked padding.
                         std::vector<ggml_tensor *> parts;
                         for (int64_t start = 0; start < q->ne[1]; start += strip) {
+                            const int64_t count = std::min(strip, q->ne[1] - start);
                             auto slice = [&](ggml_tensor * x) {
-                                return ggml_view_2d(ctx0, x, x->ne[0], strip, x->nb[1], start*x->nb[1]);
+                                return ggml_view_2d(ctx0, x, x->ne[0], count, x->nb[1], start*x->nb[1]);
                             };
                             auto * values = ggml_mul_mat(ctx0, mm->src[0], slice(mm->src[1]));
                             std::memcpy(values->op_params, mm->op_params, sizeof(mm->op_params));
-                            auto * rows = ggml_view_1d(ctx0, v_idxs, strip, start*v_idxs->nb[0]);
-                            auto * tile = ggml_reshape_3d(ctx0, values, v_cur->ne[0], v_cur->ne[1], strip);
+                            auto * rows = ggml_view_1d(ctx0, v_idxs, count, start*v_idxs->nb[0]);
+                            auto * tile = ggml_reshape_3d(ctx0, values, v_cur->ne[0], v_cur->ne[1], count);
                             auto * store = mctx_cur->cpy_v(ctx0, tile, rows, il);
                             store->op_params[GGML_SET_ROWS_HRX_Q8_CACHE_PARAM] = 1;
                             ggml_build_forward_expand(gf, store);
-                            auto * queries = ggml_view_3d(ctx0, q, q->ne[0], strip, q->ne[2], q->nb[1], q->nb[2], start*q->nb[1]);
+                            auto * queries = ggml_view_3d(ctx0, q, q->ne[0], count, q->ne[2], q->nb[1], q->nb[2], start*q->nb[1]);
                             auto * part = ggml_flash_attn_ext(ctx0, queries, k, v, slice(kq_mask), kq_scale, 0.0f, 0.0f);
                             part->src[6] = slice(top_k);
                             std::memcpy(part->op_params, fa->op_params, sizeof(fa->op_params));
                             ggml_backend_sched_set_tensor_backend(sched, part, backend);
                             res->add_fused_node({LLM_FUSED_OP_FLASH_ATTN, part, il});
                             ggml_build_forward_expand(gf, part);
-                            qwen4exp_append_strip(ctx0, gf, parts, ggml_reshape_2d(ctx0, part, part->ne[0]*part->ne[1], strip));
+                            qwen4exp_append_strip(ctx0, gf, parts, ggml_reshape_2d(ctx0, part, part->ne[0]*part->ne[1], count));
                         }
                         auto * result = qwen4exp_finish_strips(ctx0, gf, parts);
                         cb(result, "kqv_out", il);

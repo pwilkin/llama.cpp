@@ -5342,9 +5342,13 @@ struct test_attn_gate_rows : public test_case {
     ggml_tensor * build_graph(ggml_context * ctx) override {
         const int d = 256, heads = 16;
         auto * q = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 2 * d * heads, tokens);
-        auto input = [&]() { return ggml_new_tensor_2d(ctx, GGML_TYPE_F32, d * heads, strips ? 4096 : tokens); };
+        auto input = [&](int rows = 4096) { return ggml_new_tensor_2d(ctx, GGML_TYPE_F32, d * heads, strips ? rows : tokens); };
         auto * x = input();
-        if (strips) {
+        if (strips && tokens % 4096 != 0) {
+            for (int start = 4096; start < tokens; start += 4096) {
+                x = ggml_concat(ctx, x, input(std::min(4096, tokens - start)), 1);
+            }
+        } else if (strips) {
             x = ggml_concat(ctx, x, input(), 1);
             if (tokens > 8192) {
                 auto * rhs = input();
@@ -5694,12 +5698,12 @@ struct test_indexer_head_sum : public test_case {
 // (-> compact visibility). On RDNA3.5 the whole chain is one fused GEMM.
 struct test_indexer_score : public test_case {
     const int blocks, queries;
-    const bool vis, bounded;
+    const bool vis, bounded, clip;
     ggml_tensor * limits = nullptr;
-    test_indexer_score(int blocks, int queries, bool vis, bool bounded = false)
-        : blocks(blocks), queries(queries), vis(vis), bounded(bounded) {}
+    test_indexer_score(int blocks, int queries, bool vis, bool bounded = false, bool clip = false)
+        : blocks(blocks), queries(queries), vis(vis), bounded(bounded), clip(clip) {}
     std::string op_desc(ggml_tensor *) override { return "INDEXER_SCORE"; }
-    std::string vars() override { return VARS_TO_STR4(blocks, queries, vis, bounded); }
+    std::string vars() override { return VARS_TO_STR4(blocks, queries, vis, bounded) + (clip ? ",clip=1" : ""); }
     bool run_whole_graph() override { return true; }
     double max_nmse_err() override { return 1e-5; }   // WMMA rounds the operands to f16
     void initialize_tensors(ggml_context * ctx) override {
@@ -5724,6 +5728,11 @@ struct test_indexer_score : public test_case {
         auto * qall = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, dim, heads * (queries + (bounded ? 8 : 0)));
         auto * q = bounded ? ggml_view_2d(ctx, qall, dim, heads * queries, qall->nb[1], 8 * heads * qall->nb[1]) : qall;
         auto * score = ggml_mul_mat(ctx, k, q);
+        if (clip) {
+            // the last query sees every block
+            score->op_params[GGML_MUL_MAT_HRX_QSA_CLIP_BEGIN] = 4*blocks - queries + 1;
+            score->op_params[GGML_MUL_MAT_HRX_QSA_CLIP_SPARE] = blocks;
+        }
         score = ggml_reshape_4d(ctx, score, blocks, heads, queries, 1);
         score = ggml_relu(ctx, score);
         ggml_tensor * sum = nullptr;
@@ -17258,6 +17267,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
             test->prefix = prefix;
             test_cases.emplace_back(test);
         }
+        for (int rows : { 1, 3, 4, 5, 64, 106, 127 }) {
+            auto * test = new test_topk_qsa(7872, 31488, rows, 1, 2051, true, bitmap, true);
+            test->prefix = 31211;
+            test_cases.emplace_back(test);
+            test_cases.emplace_back(new test_indexer_score(8192, rows, false, false, true));
+        }
+        test_cases.emplace_back(new test_indexer_score(8192, 512, false, false, true));
     }
     auto decode_visibility = hrx ? reinterpret_cast<test_qsa_decode_visibility::make_fn>(
             ggml_backend_reg_get_proc_address(hrx, "ggml_backend_hrx_decode_visibility")) : nullptr;
@@ -17332,6 +17348,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         if (tokens >= 8192) {
             test_cases.emplace_back(new test_attn_gate_rows(tokens, true, true));
         }
+    }
+    for (int tokens : {4352, 7000, 15099}) {
+        test_cases.emplace_back(new test_attn_gate_rows(tokens, true));
+        test_cases.emplace_back(new test_attn_gate_rows(tokens, true, true));
     }
     for (int tokens : {31, 32, 128, 511, 512, 513, 1024}) {
         for (ggml_type type : {GGML_TYPE_F32, GGML_TYPE_Q8_0}) {

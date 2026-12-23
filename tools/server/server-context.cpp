@@ -4750,7 +4750,7 @@ private:
                     }
 
                     bool do_checkpoint = params_base.n_ctx_checkpoints > 0;
-                    // Larger HRX prefill calls must keep the 4096-token server's checkpoint positions.
+                    // Larger HRX prefill calls keep the 4096-token server's distance to the end of the prompt for checkpoints.
                     static const bool wide = [] {
                         const char * mode = std::getenv("GGML_HRX_ATTN_PP_BF16");
                         const char * index = std::getenv("LLAMA_HRX_QSA_INDEX_CACHE");
@@ -4894,7 +4894,8 @@ private:
                         //  - 4
                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
                         if (do_checkpoint && can_checkpoint_at(slot.prompt.n_tokens())) {
-                            const int checkpoint_offsets[] = {fixed ? checkpoint_span : 4 + n_ubatch, 4};
+                            // wide HRX prefill runs the rest of the prompt in one batch, so it skips the first one
+                            const int checkpoint_offsets[] = {fixed ? 4 : 4 + n_ubatch, 4};
 
                             bool should_break = false;
                             for (int offset : checkpoint_offsets) {
