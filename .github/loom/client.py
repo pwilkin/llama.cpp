@@ -92,6 +92,8 @@ def run(args):
     jobs = [(name, PROMPTS[name], args.max_tokens, {}) for name in args.only.split(",")]
     if args.bench:
         jobs += [(name, prompt, 256, {"reasoning_effort": "none"}) for name, prompt in BENCH.items()]
+    if args.prompts:
+        jobs = [(name, prompt, args.max_tokens, {"reasoning_effort": "none"}) for name, prompt in json.loads(args.prompts.read_text()).items()]
     for name, prompt, max_tokens, extra in jobs:
         before = draft_counts(args.url)
         row = request(args.url, model, prompt, max_tokens, **extra)
@@ -149,6 +151,15 @@ def report(args):
         proposed, accepted = (sum(r.get(key) or 0 for r in rows) for key in ("draft_proposed", "draft_accepted"))
         out = sum(r["completion_tokens"] for r in rows)
         print(f"| {engine} | {fmt(mean('decode_tok_s'))} | {fmt(mean('repeat_decode_tok_s'))} | {fmt(out / max(1, out - accepted), 2)} | {f'{accepted:.0f}/{proposed:.0f}' if proposed else '-'} |")
+    groups = sorted({k.split("-")[0] for r in found.values() for k in r["requests"] if "-" in k})
+    if groups:
+        print(f"\n| engine, ms per token on the repeat | {' | '.join(groups)} |\n|---|{'---|' * len(groups)}")
+        for engine, result in found.items():
+            cells = []
+            for group in groups:
+                rates = [r["repeat_decode_tok_s"] for k, r in result["requests"].items() if k.startswith(group + "-") and r.get("repeat_decode_tok_s")]
+                cells.append(fmt(sum(1000 / x for x in rates) / len(rates) if rates else None))
+            print(f"| {engine} | {' | '.join(cells)} |")
     if len(found) > 1 and "llama" not in found:
         first, *others = found
         for name in others:
@@ -173,6 +184,7 @@ p.add_argument("--max-tokens", type=int, default=128)
 p.add_argument("--check", action="store_true", help="exit 1 when a reply check fails")
 p.add_argument("--only", default=",".join(PROMPTS), help="comma-separated prompt names")
 p.add_argument("--once", action="store_true", help="send every prompt once: no repeat check")
+p.add_argument("--prompts", type=Path, help="a JSON file {name: prompt} to use instead")
 p.add_argument("--bench", action="store_true", help="also send the longer speed prompts")
 p.set_defaults(func=run)
 p = sub.add_parser("report")
