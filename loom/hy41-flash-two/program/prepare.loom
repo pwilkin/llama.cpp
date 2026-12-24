@@ -198,7 +198,13 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
     %c1_64 = scalar.constant 1 : i64
     %first_propose = scf.for %level = [%c0 to %levels step %c1](%first = %c0_i32 : i32) -> (i32) {
       %shift = index.cast %level : index to i64
-      %cap = scalar.shli %c1_64, %shift : i64
+      %cap_level = scalar.shli %c1_64, %shift : i64
+      %mid_from = scalar.constant 32 : i64
+      %mid_to = scalar.constant 128 : i64
+      %mid_a = scalar.cmpi uge, %cap_level, %mid_from : i64
+      %mid_b = scalar.cmpi ult, %cap_level, %mid_to : i64
+      %mid = scalar.andi %mid_a, %mid_b : i1
+      %cap = scf.select %mid, %mid_to, %cap_level : i64
       %pstage = func.call @stage(%propose_root, %shift) : (buffer, i64) -> (i32)
       func.call @config_i64(%pstage, %context_key, %context) : (i32, buffer, i64)
       func.call @config_i64(%pstage, %pool_key, %pool) : (i32, buffer, i64)
