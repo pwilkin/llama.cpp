@@ -1,0 +1,94 @@
+{
+ "schema_version": 1,
+ "model": {
+  "id": "hy4.1-flash",
+  "name": "Hy4.1-flash SPARK-4Bit with DFly2.1 (Strix Halo)"
+ },
+ "origins": {
+  "checkpoint": {
+   "kind": "hf",
+   "repository": "AngelSlim/Hy4.1-flash-GGUF",
+   "revision": "68a67da720ac2fe79f950a713855cbf538ee4915"
+  }
+ },
+ "programs": {
+  "source": {
+   "inputs": [
+    {
+     "path": "program/prepare.loom",
+     "data": [
+      "weights.loom",
+      "llm_config.json"
+     ]
+    },
+    "program/control.loom",
+    "program/storage.loom",
+    "program/service.loom"
+   ],
+   "libraries": [
+    "program/llm.loom"
+   ]
+  }
+ },
+ "services": {
+  "chat": {
+   "kind": "text",
+   "version": 1
+  }
+ },
+ "variants": {
+  "gguf": {
+   "services": {
+    "chat": {
+     "programs": [
+      "source"
+     ],
+     "config": {
+      "llm.card": true,
+      "llm.logits": false
+     },
+     "parameters": {
+      "model": {
+       "files": [
+        {
+         "path": "parameter/Hy4.1-flash-SPARK-4Bit.gguf",
+         "format": "gguf",
+         "origin": "@checkpoint/Hy4.1-flash-SPARK-4Bit.gguf"
+        },
+        {
+         "path": "parameter/Hy4.1-flash-SPARK-4Bit-engram-map.gguf",
+         "format": "gguf"
+        }
+       ]
+      },
+      "draft": {
+       "files": [
+        {
+         "path": "parameter/Hy4.1-flash-DFly2.1-Q8_0.gguf",
+         "format": "gguf"
+        }
+       ]
+      }
+     },
+     "tokenizers": {
+      "text": "tokenizer.json"
+     }
+    }
+   }
+  }
+ },
+ "presets": {
+  "chat": {
+   "service": "chat",
+   "variant": "gguf",
+   "programs": "source",
+   "execution": {
+    "rows": 4,
+    "context_capacity": 32768,
+    "prefill_capacity": 2048,
+    "max_tokens": 4096,
+    "draft_depth": 3
+   }
+  }
+ }
+}

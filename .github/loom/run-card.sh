@@ -86,6 +86,14 @@ run_card() {
     local source=$CARD state
     if [ -d "$CARD" ]; then
         [ -f "$CARD/model.json" ] || fail "no model.json in $CARD"
+        if [ -x "$CARD/prepare.sh" ]; then
+            # makes parameter files that are too large for the repository, in a copy of the card
+            cp -r "$CARD" "$WORK/card-source"
+            CARD=$WORK/card-source
+            source=$CARD/model.json
+            "$venv/bin/pip" install -q numpy
+            "$CARD/prepare.sh" "$CARD" "$venv/bin/python" 2>&1 | tee "$OUT/prepare.log"
+        fi
         run_kernel_tests "$CARD"
         source=$CARD/model.json
     fi

@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "scope": "assets",
+  "origins": {
+    "checkpoint": {
+      "requested": {
+        "kind": "hf",
+        "repository": "AngelSlim/Hy4.1-flash-GGUF",
+        "revision": "68a67da720ac2fe79f950a713855cbf538ee4915"
+      },
+      "resolved": {
+        "revision": "68a67da720ac2fe79f950a713855cbf538ee4915"
+      }
+    }
+  },
+  "files": [
+    {
+      "origin": "@checkpoint/Hy4.1-flash-SPARK-4Bit.gguf",
+      "size": 162509777344,
+      "sha256": "309ad26f34509d2b87e331b862e476690f093982ceaf629865231667c06d9c15"
+    },
+    {
+      "origin": "parameter/Hy4.1-flash-DFly2.1-Q8_0.gguf",
+      "size": 905618720,
+      "sha256": "444cac23216132cfc33dc69ff99a253849a1813e99593941d59b58c08c15a978"
+    },
+    {
+      "origin": "parameter/Hy4.1-flash-SPARK-4Bit-engram-map.gguf",
+      "size": 483488,
+      "sha256": "8f33e43105712173662bf07cc5fa6399d58bca28760f99cac132e746262786cc"
+    },
+    {
+      "origin": "tokenizer.json",
+      "size": 5003080,
+      "sha256": "36005721abcea8e5087ab600a259326637dbb2970998149958c522ab469c4a9a"
+    }
+  ]
+}
