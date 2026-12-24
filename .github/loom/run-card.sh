@@ -18,6 +18,9 @@ LOAD_TIMEOUT=${LOAD_TIMEOUT:-3600}
 
 mkdir -p "$WORK" "$OUT"
 export HF_HOME=$WORK/hf
+# files over 50 GB need Xet, and a mirror or a disabled Xet on the runner breaks that
+export HF_ENDPOINT=https://huggingface.co
+unset HF_HUB_DISABLE_XET
 [ -n "${HF_TOKEN:-}" ] || unset HF_TOKEN
 
 venv=$WORK/venv

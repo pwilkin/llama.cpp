@@ -74,6 +74,7 @@ jobs:
             python3 --version
             jq --version
             hipconfig --version
+            env | grep -E '^HF_(ENDPOINT|HUB_)'
           } 2>&1 | tee "$OUT/environment.log"
 
       - name: Build llama-server
