@@ -8,9 +8,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
 PRESET=${PRESET:-}
-GGUF=${GGUF:-AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-Q4_K_M-00001-of-00002.gguf}
+CARD_GGUF=
+CARD_SERVE_ARGS=
+LLAMA_SHARD=
+# shellcheck disable=SC1091
+[ ! -f "$CARD/devlab.env" ] || . "$CARD/devlab.env"
+GGUF=${GGUF:-${CARD_GGUF:-AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-Q4_K_M-00001-of-00002.gguf}}
+# the extra shard only fits the GGUF of the card
+[ "$GGUF" = "$CARD_GGUF" ] || LLAMA_SHARD=
 SDK=${SDK:-0.3.0}
-SERVE_ARGS=${SERVE_ARGS:---pool_backing=fixed}
+SERVE_ARGS=${SERVE_ARGS:-${CARD_SERVE_ARGS:---pool_backing=fixed}}
 LLAMA_SERVER=${LLAMA_SERVER:-build/bin/llama-server}
 LLAMA_ARGS=${LLAMA_ARGS:--ngl 99 -lm mmap -lzm on --no-host -c 16384 -np 1 -ub 1024}
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -127,8 +134,11 @@ run_llama() {
     model=$(find_gguf)
     [ -f "$model" ] || fail "GGUF not found: $GGUF"
 
+    local shard=()
+    [ -z "$LLAMA_SHARD" ] || shard=(--shard "$PWD/$CARD/$LLAMA_SHARD")
+
     # shellcheck disable=SC2086
-    GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 "$LLAMA_SERVER" -m "$model" --host 127.0.0.1 --port "$port" --jinja $LLAMA_ARGS > "$OUT/llama-server.log" 2>&1 &
+    GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 "$LLAMA_SERVER" -m "$model" --host 127.0.0.1 --port "$port" --jinja "${shard[@]}" $LLAMA_ARGS > "$OUT/llama-server.log" 2>&1 &
     server_pid=$!
     sample_memory > "$OUT/llama-memory.log" &
     sampler_pid=$!

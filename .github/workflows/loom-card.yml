@@ -22,23 +22,23 @@ on:
         required: false
         default: ''
       gguf:
-        description: 'GGUF for llama.cpp, REPO:FILE (first shard of a split file)'
+        description: 'GGUF for llama.cpp, REPO:FILE (first shard of a split file; empty = the one in the devlab.env of the card)'
         required: false
-        default: 'AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-Q4_K_M-00001-of-00002.gguf'
+        default: ''
       sdk:
         description: 'hrx-loom version from PyPI'
         required: false
         default: '0.3.0'
       serve_args:
-        description: 'Extra loom-serve arguments'
+        description: 'Extra loom-serve arguments (empty = the ones in the devlab.env of the card)'
         required: false
-        default: '--pool_backing=fixed'
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.card }}
   cancel-in-progress: false
 
 jobs:
