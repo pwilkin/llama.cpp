@@ -1,0 +1,117 @@
+# Runs a Loom card on an AMD DevLab Dispatch Strix Halo runner. The card is a directory on the dispatched branch, or a Hugging Face repo.
+# Dispatch it with --ref: the workflow, the scripts, the card and the llama.cpp reference build all come from that branch.
+# Keep both devlab-dispatch and strix-halo in runs-on: a wrong label does not fail, it queues forever.
+
+name: Loom card (on-demand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: 'probe = machine and SDK only, card = Loom, llama = llama.cpp reference'
+        required: true
+        default: 'probe'
+        type: choice
+        options: [probe, card, llama, card+llama]
+      card:
+        description: 'Card directory on this branch, or huggingface:OWNER/REPO[@REVISION]'
+        required: false
+        default: 'loom/hy41-flash'
+      preset:
+        description: 'Card preset (empty = the only one)'
+        required: false
+        default: ''
+      gguf:
+        description: 'GGUF for llama.cpp, REPO:FILE (first shard of a split file)'
+        required: false
+        default: 'AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-SPARK-4Bit.gguf'
+      sdk:
+        description: 'hrx-loom version from PyPI'
+        required: false
+        default: '0.3.0'
+      serve_args:
+        description: 'Extra loom-serve arguments'
+        required: false
+        default: '--pool_backing=fixed'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  card:
+    name: ${{ inputs.run }} / ${{ github.ref_name }}
+    runs-on: [self-hosted, Linux, devlab-dispatch, strix-halo]
+    timeout-minutes: 360
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN_CI }}
+      WORK: ${{ github.workspace }}/../loom-card-${{ github.run_id }}
+      OUT: ${{ github.workspace }}/../loom-card-${{ github.run_id }}/out
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Report environment
+        run: |
+          set +e
+          mkdir -p "$OUT"
+          {
+            git log --oneline -1
+            uname -a
+            nproc
+            free -g
+            df -h "$WORK"
+            grep -H . /sys/class/drm/card*/device/mem_info_{vram,gtt}_total /sys/module/ttm/parameters/pages_limit /sys/module/amdttm/parameters/pages_limit
+            python3 --version
+            jq --version
+            hipconfig --version
+          } 2>&1 | tee "$OUT/environment.log"
+
+      - name: Build llama-server
+        if: ${{ contains(inputs.run, 'llama') }}
+        run: |
+          set -euo pipefail
+          cmake -B build -S . \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_HIP=ON \
+            -DCMAKE_HIP_COMPILER="$(hipconfig -l)/clang" \
+            -DGPU_TARGETS=gfx1151 \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_UI=OFF \
+            -DLLAMA_USE_PREBUILT_UI=OFF \
+            2>&1 | tee "$OUT/build-cmake.log"
+          cmake --build build -j "$(nproc)" --target llama-server 2>&1 | tee "$OUT/build-make.log"
+
+      - name: Run
+        env:
+          RUN: ${{ inputs.run }}
+          CARD: ${{ inputs.card }}
+          PRESET: ${{ inputs.preset }}
+          GGUF: ${{ inputs.gguf }}
+          SDK: ${{ inputs.sdk }}
+          SERVE_ARGS: ${{ inputs.serve_args }}
+        run: .github/loom/run-card.sh "$RUN"
+
+      - name: Summary
+        if: ${{ always() }}
+        run: python3 .github/loom/client.py report "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: loom-card-${{ github.run_id }}
+          path: ${{ env.OUT }}
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Clean up
+        if: ${{ always() }}
+        run: rm -rf "$WORK"
