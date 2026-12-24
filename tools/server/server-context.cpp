@@ -327,6 +327,9 @@ struct server_slot {
     int32_t n_keep  = 0;
     int32_t i_batch = -1;
 
+    // the decode that ends the prompt also gives the checkpoint near its end, see llama_set_rs_snapshot()
+    bool want_snapshot = false;
+
     // effective generation limit for the current task, -1 means unlimited
     int32_t n_predict_max = -1;
 
@@ -1181,6 +1184,15 @@ private:
     // --ctx-checkpoints-dir: the checkpoints whose state is still in memory, oldest first
     mutable std::list<std::weak_ptr<common_prompt_checkpoint>> ckpt_in_mem;
 
+    // the last checkpoint while its data is still on the device, see finish_checkpoint()
+    std::shared_ptr<common_prompt_checkpoint> ckpt_queued;
+    int ckpt_queued_seq = -1; // take the speculative state of this sequence too
+
+    // dropped checkpoints: create_checkpoint() reuses their memory, decode() frees it while the device works
+    std::vector<std::shared_ptr<const common_prompt_checkpoint>> ckpt_old;
+
+    bool rs_snapshot = false; // see llama_set_rs_snapshot()
+
     server_metrics metrics;
 
     // queued prompt stats - llama_decode() is async, so the timing is only valid after a sync
@@ -1234,6 +1246,9 @@ private:
     int64_t t_last_load_progress_ms = 0;
 
     void destroy() {
+        if (ctx_tgt) {
+            finish_checkpoint();
+        }
         spec.reset();
 
         smpl_spf.reset();
@@ -1781,6 +1796,10 @@ private:
             SRV_ERR("%s", "synthetic acceptance requires an initialized speculative decoding context\n");
             return false;
         }
+
+        rs_snapshot = slots.size() == 1 && params_base.n_ctx_checkpoints > 0 && params_base.ctx_checkpoints_dir.empty() &&
+            ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_RS && common_speculative_can_get_state_back(spec.get()) &&
+            llama_set_rs_snapshot(ctx_tgt, true);
 
         for (int i = 0; i < params_base.n_parallel; i++) {
             server_slot & slot = slots[i];
@@ -2374,6 +2393,8 @@ private:
 
             slot.smpl.reset();
         }
+
+        slot.want_snapshot = false;
 
         // the per-request limit takes priority over the global one
         slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
@@ -2992,7 +3013,8 @@ private:
     }
 
     // n_tokens_cur: the number of tokens added to the batch for the current slot
-    void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
+    // snapshot: the checkpoint is n_tokens_cur tokens before the end of the last decode, see llama_set_rs_snapshot()
+    void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max, bool snapshot = false) {
         const int id_task = slot.task->id;
 
         // evict checkpoints within min-step of a previous checkpoint, unless they were
@@ -3048,10 +3070,24 @@ private:
         //       this is not true for SWA models: https://github.com/ggml-org/llama.cpp/pull/24411#issuecomment-4677983225
         cur.update_pos(slot.prompt.n_tokens() - n_tokens_cur, pos_min, pos_max);
 
-        cur.update_tgt(ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+        while (!ckpt_old.empty() && cur.data_tgt.capacity() == 0) {
+            if (ckpt_old.back().use_count() == 1) {
+                cur.data_tgt = std::move(std::const_pointer_cast<common_prompt_checkpoint>(ckpt_old.back())->data_tgt);
+            }
+            ckpt_old.pop_back();
+        }
+
+        // the next decode() reads the data after it queued its batch, a spill to a file needs the data now
+        const bool queue = params_base.ctx_checkpoints_dir.empty();
+        finish_checkpoint();
+        cur.update_tgt(ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY | (queue ? LLAMA_STATE_SEQ_FLAGS_QUEUED : 0) |
+                (snapshot ? LLAMA_STATE_SEQ_FLAGS_SNAPSHOT : 0));
         cur.update_dft(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
-        // stash the draft's speculative state with the checkpoint
-        common_speculative_get_state(spec.get(), slot.id, cur.data_spec);
+        ckpt_queued = ckpt;
+        ckpt_queued_seq = snapshot ? -1 : slot.id;
+        if (!queue) {
+            finish_checkpoint();
+        }
 
         hold_checkpoint(ckpt);
 
@@ -3061,6 +3097,18 @@ private:
                 "created context checkpoint %d of %d (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                 (int) slot.prompt.checkpoints.size(), params_base.n_ctx_checkpoints, cur.pos_min,
                 cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
+    }
+
+    void finish_checkpoint() {
+        if (!ckpt_queued) {
+            return;
+        }
+        llama_state_seq_finish(ctx_tgt);
+        // stash the draft's speculative state with the checkpoint
+        if (ckpt_queued_seq >= 0) {
+            common_speculative_get_state(spec.get(), ckpt_queued_seq, ckpt_queued->data_spec);
+        }
+        ckpt_queued.reset();
     }
 
     // --ctx-checkpoints-dir: checkpoints stay in memory while they fit in --ctx-checkpoints-ram, past that the
@@ -3589,6 +3637,8 @@ private:
                         queue_tasks.defer(std::move(task));
                         break;
                     }
+
+                    finish_checkpoint();
 
                     const int64_t t_start = ggml_time_us();
 
@@ -4625,6 +4675,7 @@ private:
                                     SLT_WRN(slot, "%s\n", st1.str().c_str());
                                 }
 
+                                finish_checkpoint();
                                 auto reuse = slot.prompt.get_reuse(n_past, has_new_tokens, n_swa, pos_min);
 
                                 if (reuse.ckpt) {
@@ -4665,6 +4716,7 @@ private:
                                     const auto & cur = **it;
                                     if (cur.pos_max > pos_next || cur.n_tokens > n_prefix) {
                                         SLT_TRC(slot, "erased invalidated context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", n_swa = %d, pos_next = %d, size = %.3f MiB)\n", cur.pos_min, cur.pos_max, cur.n_tokens, n_swa, pos_next, (float) cur.size() / 1024 / 1024);
+                                        ckpt_old.push_back(std::move(*it));
                                         it = slot.prompt.checkpoints.erase(it);
                                     } else {
                                         ++it;
@@ -4902,6 +4954,12 @@ private:
                                     break;
                                 }
                             }
+                            // one decode can also give the state 4 tokens before its end, then the last tokens stay in this batch
+                            if (should_break && rs_snapshot && !has_mtmd && n_prompt_in == slot.prompt.n_tokens() + 4 && batch.size() + 4 <= n_batch &&
+                                    llama_rs_snapshot_fits(ctx_tgt, slot.id, slot.prompt.tokens.pos_next() - batch.size(), batch.size() + 4)) {
+                                slot.want_snapshot = true;
+                                should_break = false;
+                            }
                             if (should_break) {
                                 break;
                             }
@@ -5087,12 +5145,42 @@ private:
                 decode_type = LLAMA_PROCESS_TYPE_DECODE_GREEDY;
             }
         }
+        // the prompt of the only slot ends in this batch, and the snapshot of the decode becomes its checkpoint
+        const bool prompt_ends = slots.size() == 1 && slots.front().state == SLOT_STATE_DONE_PROMPT && off + batch.view.size() == batch.size();
+        const bool want_snapshot = prompt_ends && slots.front().want_snapshot;
+        const bool spec_queued = prompt_ends && has_output && slots.front().task->need_sampling() && common_speculative_can_queue(spec.get());
+        bool spec_ok = true;
+        int32_t n_back = 0; // tokens after the snapshot
+        std::shared_ptr<common_prompt_checkpoint> ckpt_snapshot;
         queue_tasks.yield_to_queue([&]() {
             ret = llama_process(ctx_tgt, decode_type, batch.view.get());
-            if (ret == 0 && has_output) {
+            finish_checkpoint();
+            if (ret == 0 && has_output && !want_snapshot && !spec_queued) {
                 llama_synchronize(ctx_tgt);
             }
         });
+        if (ret == 0 && want_snapshot) {
+            auto & slot = slots.front();
+            slot.want_snapshot = false;
+            const llama_pos pos = llama_rs_snapshot_pos(ctx_tgt);
+            if (pos >= 0) {
+                n_back = slot.prompt.tokens.pos_next() - 1 - pos;
+                create_checkpoint(slot, n_back, pos, pos, true);
+                ckpt_snapshot = ckpt_queued;
+            }
+        }
+        if (!ckpt_old.empty() && slots.front().state != SLOT_STATE_PROCESSING_PROMPT) {
+            ckpt_old.clear();
+        }
+        if (ret == 0 && (want_snapshot || spec_queued)) {
+            queue_tasks.yield_to_queue([&]() {
+                // the host prepares the draft work while the device computes, the first token does not wait for it
+                if (spec_queued) {
+                    spec_ok = common_speculative_process(spec.get(), batch.view, true);
+                }
+                llama_synchronize(ctx_tgt);
+            });
+        }
 
         if (ret != 0) {
             {
@@ -5167,16 +5255,20 @@ private:
                 batch.render(off, batch.view.size());
             }
 
-            bool ok = true;
-            queue_tasks.yield_to_queue([&]() {
-                ok = common_speculative_process(spec.get(), batch.view);
-            });
+            if (!spec_queued) {
+                queue_tasks.yield_to_queue([&]() {
+                    spec_ok = common_speculative_process(spec.get(), batch.view);
+                });
+            }
 
-            if (!ok) {
+            if (!spec_ok) {
                 SRV_ERR("%s", "failed to process speculative batch\n");
 
                 // TODO: handle error
                 throw std::runtime_error("failed to process speculative batch");
+            }
+            if (ckpt_snapshot) {
+                common_speculative_get_state_back(spec.get(), slots.front().id, n_back, ckpt_snapshot->data_spec);
             }
         }
 

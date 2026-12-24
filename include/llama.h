@@ -964,6 +964,14 @@ extern "C" {
 // Getting the state for a seq_id with this flag invalidates all prior states gotten for that seq_id with this flag.
 #define LLAMA_STATE_SEQ_FLAGS_ON_DEVICE 2
 
+// The tensor data arrives in dst at the next llama_state_seq_finish(), dst must stay valid until then.
+// The copy is ordered after the decodes so far, later decodes do not change it and can start at once.
+// Backends without ordered device copies write all of dst before the call returns.
+#define LLAMA_STATE_SEQ_FLAGS_QUEUED 4
+
+// Get the state after the token at llama_rs_snapshot_pos() and not the one after the last token, see llama_set_rs_snapshot().
+#define LLAMA_STATE_SEQ_FLAGS_SNAPSHOT 8
+
     typedef uint32_t llama_state_seq_flags;
 
     LLAMA_API size_t llama_state_seq_get_size_ext(
@@ -977,6 +985,19 @@ extern "C" {
                           size_t   size,
                     llama_seq_id   seq_id,
            llama_state_seq_flags   flags);
+
+    // Let a decode of many tokens also keep the recurrent state from shortly before its end, so that a checkpoint there needs
+    // no decode of its own. Returns false if the model or the backend cannot do it.
+    LLAMA_API bool llama_set_rs_snapshot(struct llama_context * ctx, bool value);
+
+    // Whether a decode of the next n_tokens tokens of seq_id, from position pos, keeps a snapshot
+    LLAMA_API bool llama_rs_snapshot_fits(const struct llama_context * ctx, llama_seq_id seq_id, llama_pos pos, int32_t n_tokens);
+
+    // The position of the last token in the snapshot of the last decode, or -1. The snapshot is valid until the next decode.
+    LLAMA_API llama_pos llama_rs_snapshot_pos(const struct llama_context * ctx);
+
+    // Complete a llama_state_seq_get_data_ext() with LLAMA_STATE_SEQ_FLAGS_QUEUED
+    LLAMA_API void llama_state_seq_finish(struct llama_context * ctx);
 
     LLAMA_API size_t llama_state_seq_set_data_ext(
             struct llama_context * ctx,
@@ -1253,6 +1274,10 @@ extern "C" {
     // Copy rows of the h_nextn device buffer to or from host memory, ordered after the last decode and its readers
     LLAMA_API bool llama_get_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, float * out);
     LLAMA_API bool llama_set_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, const float * data);
+
+    // Queue a device copy of a row of the last decode to a row the caller owns (>= n_batch), without a host wait.
+    // Returns false if the backend cannot order the copy.
+    LLAMA_API bool llama_copy_embeddings_nextn_row(struct llama_context * ctx, int64_t row_src, int64_t row_dst);
 
     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
     // Returns whether decode accepts batches with state rows.

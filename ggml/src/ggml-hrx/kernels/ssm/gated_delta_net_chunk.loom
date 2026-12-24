@@ -19,6 +19,9 @@ config.decl @ggml.gdn.gate : %value: index where [range(%value, 0, 1)]
 // 1: the input state is row rows[0] of the state buffer. 0: it starts at state_base.
 config.decl @ggml.gdn.gather : %value: index where [range(%value, 0, 1)]
 
+// 1: split writes the state before chunk snap_chunk to a second slot, snap_off values after the first one.
+config.decl @ggml.gdn.snap : %value: index where [range(%value, 0, 1)]
+
 target.decl @ggml_wave32
 
 // 1 / sqrt(sum of squares + eps) of a 128-value row: 16 values in each of 8 adjacent lanes.
@@ -2106,7 +2109,7 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
   %gy = index.constant 1 : index
   %nthreads = index.constant 256 : index
   kernel.launch.config workgroups(%heads, %gy, %c1) workgroup_size(%nthreads, %c1, %c1) : index
-} launch(%n_tokens_in: index, %n_heads_in: index, %n_kheads_in: index, %q_s1_in: index, %q_s2_in: index, %q_span_in: index, %k_s1_in: index, %k_s2_in: index, %k_span_in: index, %v_s1_in: index, %v_s2_in: index, %v_span_in: index, %tp_span_in: index, %state_span_in: index, %state_base_in: index, %n_rows_in: index, %rows_span_in: index, %sout_span_in: index, %sout_base_in: index, %dst_span_in: index, %z_s1_in: index, %z_s2_in: index, %z_span_in: index, %o_s1_in: index, %o_s2_in: index, %o_span_in: index, %n_eps_in: index, %q_arg: buffer, %k_arg: buffer, %v_arg: buffer, %tp_arg: buffer, %state: buffer, %rows: buffer, %sout: buffer, %dst_arg: buffer, %z_arg: buffer, %nw_arg: buffer, %o_arg: buffer) {
+} launch(%n_tokens_in: index, %n_heads_in: index, %n_kheads_in: index, %q_s1_in: index, %q_s2_in: index, %q_span_in: index, %k_s1_in: index, %k_s2_in: index, %k_span_in: index, %v_s1_in: index, %v_s2_in: index, %v_span_in: index, %tp_span_in: index, %state_span_in: index, %state_base_in: index, %n_rows_in: index, %rows_span_in: index, %sout_span_in: index, %sout_base_in: index, %dst_span_in: index, %z_s1_in: index, %z_s2_in: index, %z_span_in: index, %o_s1_in: index, %o_s2_in: index, %o_span_in: index, %n_eps_in: index, %snap_chunk_in: index, %snap_off_in: index, %q_arg: buffer, %k_arg: buffer, %v_arg: buffer, %tp_arg: buffer, %state: buffer, %rows: buffer, %sout: buffer, %dst_arg: buffer, %z_arg: buffer, %nw_arg: buffer, %o_arg: buffer) {
   %z_s1 = index.assume %z_s1_in [range(%z_s1_in, 0, 2147483647), multiple_of(%z_s1_in, 4)] : index
   %z_s2 = index.assume %z_s2_in [range(%z_s2_in, 0, 2147483647), multiple_of(%z_s2_in, 4)] : index
   %z_span = index.assume %z_span_in [range(%z_span_in, 128, 2147483647), multiple_of(%z_span_in, 4)] : index
@@ -2304,6 +2307,14 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
     %so_off = index.scale %so_head_a, %f32_bytes : index, offset -> offset
     %state_view = buffer.view %state[%st_off] : buffer -> view<16384xf32>
     %next_view = buffer.view %sout[%so_off] : buffer -> view<16384xf32>
+    %snap_cfg = config.get @ggml.gdn.snap : index
+    %use_snap = index.cmp ne, %snap_cfg, %k0 : index
+    %snap_chunk = index.assume %snap_chunk_in [range(%snap_chunk_in, 0, 32768)] : index
+    %snap_slot = index.assume %snap_off_in [range(%snap_off_in, 0, 2147483647), multiple_of(%snap_off_in, 4)] : index
+    %sn_head = index.add %so_head, %snap_slot : index
+    %sn_head_a = index.assume %sn_head [range(%sn_head, 0, 2147483647)] : index
+    %sn_off = index.scale %sn_head_a, %f32_bytes : index, offset -> offset
+    %snap_view = buffer.view %sout[%sn_off] : buffer -> view<16384xf32>
     %wg_col = index.mul %gyi, %k128 : index
     %wave_col = index.mul %wave, %k16 : index
     %lcol = index.add %wave_col, %lane_row : index
@@ -2601,6 +2612,203 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_chunk_split") @ggml_gdn_chunk_s
       %rem = index.sub %length, %c0tok : index
       %m = index.min %rem, %k32 : index
       %vbase_tok = index.add %first, %c0tok : index
+      scf.if %use_snap {
+        %snap_now = index.cmp eq, %ci, %snap_chunk : index
+        scf.if %snap_now {
+          %nes0_0 = index.add %sidx_l, %k0 : index
+          %nev0_0 = vector.extract %s0[0] : vector<8xf32> -> f32
+          view.store %nev0_0, %snap_view[%nes0_0] : f32, view<16384xf32>
+          %nes0_1 = index.add %sidx_l, %k2 : index
+          %nev0_1 = vector.extract %s0[1] : vector<8xf32> -> f32
+          view.store %nev0_1, %snap_view[%nes0_1] : f32, view<16384xf32>
+          %nes0_2 = index.add %sidx_l, %k4 : index
+          %nev0_2 = vector.extract %s0[2] : vector<8xf32> -> f32
+          view.store %nev0_2, %snap_view[%nes0_2] : f32, view<16384xf32>
+          %nes0_3 = index.add %sidx_l, %k6 : index
+          %nev0_3 = vector.extract %s0[3] : vector<8xf32> -> f32
+          view.store %nev0_3, %snap_view[%nes0_3] : f32, view<16384xf32>
+          %nes0_4 = index.add %sidx_l, %k8 : index
+          %nev0_4 = vector.extract %s0[4] : vector<8xf32> -> f32
+          view.store %nev0_4, %snap_view[%nes0_4] : f32, view<16384xf32>
+          %nes0_5 = index.add %sidx_l, %k10 : index
+          %nev0_5 = vector.extract %s0[5] : vector<8xf32> -> f32
+          view.store %nev0_5, %snap_view[%nes0_5] : f32, view<16384xf32>
+          %nes0_6 = index.add %sidx_l, %k12 : index
+          %nev0_6 = vector.extract %s0[6] : vector<8xf32> -> f32
+          view.store %nev0_6, %snap_view[%nes0_6] : f32, view<16384xf32>
+          %nes0_7 = index.add %sidx_l, %k14 : index
+          %nev0_7 = vector.extract %s0[7] : vector<8xf32> -> f32
+          view.store %nev0_7, %snap_view[%nes0_7] : f32, view<16384xf32>
+          %nes1_0 = index.add %sidx_l, %k16 : index
+          %nev1_0 = vector.extract %s1[0] : vector<8xf32> -> f32
+          view.store %nev1_0, %snap_view[%nes1_0] : f32, view<16384xf32>
+          %nes1_1 = index.add %sidx_l, %k18 : index
+          %nev1_1 = vector.extract %s1[1] : vector<8xf32> -> f32
+          view.store %nev1_1, %snap_view[%nes1_1] : f32, view<16384xf32>
+          %nes1_2 = index.add %sidx_l, %k20 : index
+          %nev1_2 = vector.extract %s1[2] : vector<8xf32> -> f32
+          view.store %nev1_2, %snap_view[%nes1_2] : f32, view<16384xf32>
+          %nes1_3 = index.add %sidx_l, %k22 : index
+          %nev1_3 = vector.extract %s1[3] : vector<8xf32> -> f32
+          view.store %nev1_3, %snap_view[%nes1_3] : f32, view<16384xf32>
+          %nes1_4 = index.add %sidx_l, %k24 : index
+          %nev1_4 = vector.extract %s1[4] : vector<8xf32> -> f32
+          view.store %nev1_4, %snap_view[%nes1_4] : f32, view<16384xf32>
+          %nes1_5 = index.add %sidx_l, %k26 : index
+          %nev1_5 = vector.extract %s1[5] : vector<8xf32> -> f32
+          view.store %nev1_5, %snap_view[%nes1_5] : f32, view<16384xf32>
+          %nes1_6 = index.add %sidx_l, %k28 : index
+          %nev1_6 = vector.extract %s1[6] : vector<8xf32> -> f32
+          view.store %nev1_6, %snap_view[%nes1_6] : f32, view<16384xf32>
+          %nes1_7 = index.add %sidx_l, %k30 : index
+          %nev1_7 = vector.extract %s1[7] : vector<8xf32> -> f32
+          view.store %nev1_7, %snap_view[%nes1_7] : f32, view<16384xf32>
+          %nes2_0 = index.add %sidx_l, %k32 : index
+          %nev2_0 = vector.extract %s2[0] : vector<8xf32> -> f32
+          view.store %nev2_0, %snap_view[%nes2_0] : f32, view<16384xf32>
+          %nes2_1 = index.add %sidx_l, %k34 : index
+          %nev2_1 = vector.extract %s2[1] : vector<8xf32> -> f32
+          view.store %nev2_1, %snap_view[%nes2_1] : f32, view<16384xf32>
+          %nes2_2 = index.add %sidx_l, %k36 : index
+          %nev2_2 = vector.extract %s2[2] : vector<8xf32> -> f32
+          view.store %nev2_2, %snap_view[%nes2_2] : f32, view<16384xf32>
+          %nes2_3 = index.add %sidx_l, %k38 : index
+          %nev2_3 = vector.extract %s2[3] : vector<8xf32> -> f32
+          view.store %nev2_3, %snap_view[%nes2_3] : f32, view<16384xf32>
+          %nes2_4 = index.add %sidx_l, %k40 : index
+          %nev2_4 = vector.extract %s2[4] : vector<8xf32> -> f32
+          view.store %nev2_4, %snap_view[%nes2_4] : f32, view<16384xf32>
+          %nes2_5 = index.add %sidx_l, %k42 : index
+          %nev2_5 = vector.extract %s2[5] : vector<8xf32> -> f32
+          view.store %nev2_5, %snap_view[%nes2_5] : f32, view<16384xf32>
+          %nes2_6 = index.add %sidx_l, %k44 : index
+          %nev2_6 = vector.extract %s2[6] : vector<8xf32> -> f32
+          view.store %nev2_6, %snap_view[%nes2_6] : f32, view<16384xf32>
+          %nes2_7 = index.add %sidx_l, %k46 : index
+          %nev2_7 = vector.extract %s2[7] : vector<8xf32> -> f32
+          view.store %nev2_7, %snap_view[%nes2_7] : f32, view<16384xf32>
+          %nes3_0 = index.add %sidx_l, %k48 : index
+          %nev3_0 = vector.extract %s3[0] : vector<8xf32> -> f32
+          view.store %nev3_0, %snap_view[%nes3_0] : f32, view<16384xf32>
+          %nes3_1 = index.add %sidx_l, %k50 : index
+          %nev3_1 = vector.extract %s3[1] : vector<8xf32> -> f32
+          view.store %nev3_1, %snap_view[%nes3_1] : f32, view<16384xf32>
+          %nes3_2 = index.add %sidx_l, %k52 : index
+          %nev3_2 = vector.extract %s3[2] : vector<8xf32> -> f32
+          view.store %nev3_2, %snap_view[%nes3_2] : f32, view<16384xf32>
+          %nes3_3 = index.add %sidx_l, %k54 : index
+          %nev3_3 = vector.extract %s3[3] : vector<8xf32> -> f32
+          view.store %nev3_3, %snap_view[%nes3_3] : f32, view<16384xf32>
+          %nes3_4 = index.add %sidx_l, %k56 : index
+          %nev3_4 = vector.extract %s3[4] : vector<8xf32> -> f32
+          view.store %nev3_4, %snap_view[%nes3_4] : f32, view<16384xf32>
+          %nes3_5 = index.add %sidx_l, %k58 : index
+          %nev3_5 = vector.extract %s3[5] : vector<8xf32> -> f32
+          view.store %nev3_5, %snap_view[%nes3_5] : f32, view<16384xf32>
+          %nes3_6 = index.add %sidx_l, %k60 : index
+          %nev3_6 = vector.extract %s3[6] : vector<8xf32> -> f32
+          view.store %nev3_6, %snap_view[%nes3_6] : f32, view<16384xf32>
+          %nes3_7 = index.add %sidx_l, %k62 : index
+          %nev3_7 = vector.extract %s3[7] : vector<8xf32> -> f32
+          view.store %nev3_7, %snap_view[%nes3_7] : f32, view<16384xf32>
+          %nes4_0 = index.add %sidx_l, %k64 : index
+          %nev4_0 = vector.extract %s4[0] : vector<8xf32> -> f32
+          view.store %nev4_0, %snap_view[%nes4_0] : f32, view<16384xf32>
+          %nes4_1 = index.add %sidx_l, %k66 : index
+          %nev4_1 = vector.extract %s4[1] : vector<8xf32> -> f32
+          view.store %nev4_1, %snap_view[%nes4_1] : f32, view<16384xf32>
+          %nes4_2 = index.add %sidx_l, %k68 : index
+          %nev4_2 = vector.extract %s4[2] : vector<8xf32> -> f32
+          view.store %nev4_2, %snap_view[%nes4_2] : f32, view<16384xf32>
+          %nes4_3 = index.add %sidx_l, %k70 : index
+          %nev4_3 = vector.extract %s4[3] : vector<8xf32> -> f32
+          view.store %nev4_3, %snap_view[%nes4_3] : f32, view<16384xf32>
+          %nes4_4 = index.add %sidx_l, %k72 : index
+          %nev4_4 = vector.extract %s4[4] : vector<8xf32> -> f32
+          view.store %nev4_4, %snap_view[%nes4_4] : f32, view<16384xf32>
+          %nes4_5 = index.add %sidx_l, %k74 : index
+          %nev4_5 = vector.extract %s4[5] : vector<8xf32> -> f32
+          view.store %nev4_5, %snap_view[%nes4_5] : f32, view<16384xf32>
+          %nes4_6 = index.add %sidx_l, %k76 : index
+          %nev4_6 = vector.extract %s4[6] : vector<8xf32> -> f32
+          view.store %nev4_6, %snap_view[%nes4_6] : f32, view<16384xf32>
+          %nes4_7 = index.add %sidx_l, %k78 : index
+          %nev4_7 = vector.extract %s4[7] : vector<8xf32> -> f32
+          view.store %nev4_7, %snap_view[%nes4_7] : f32, view<16384xf32>
+          %nes5_0 = index.add %sidx_l, %k80 : index
+          %nev5_0 = vector.extract %s5[0] : vector<8xf32> -> f32
+          view.store %nev5_0, %snap_view[%nes5_0] : f32, view<16384xf32>
+          %nes5_1 = index.add %sidx_l, %k82 : index
+          %nev5_1 = vector.extract %s5[1] : vector<8xf32> -> f32
+          view.store %nev5_1, %snap_view[%nes5_1] : f32, view<16384xf32>
+          %nes5_2 = index.add %sidx_l, %k84 : index
+          %nev5_2 = vector.extract %s5[2] : vector<8xf32> -> f32
+          view.store %nev5_2, %snap_view[%nes5_2] : f32, view<16384xf32>
+          %nes5_3 = index.add %sidx_l, %k86 : index
+          %nev5_3 = vector.extract %s5[3] : vector<8xf32> -> f32
+          view.store %nev5_3, %snap_view[%nes5_3] : f32, view<16384xf32>
+          %nes5_4 = index.add %sidx_l, %k88 : index
+          %nev5_4 = vector.extract %s5[4] : vector<8xf32> -> f32
+          view.store %nev5_4, %snap_view[%nes5_4] : f32, view<16384xf32>
+          %nes5_5 = index.add %sidx_l, %k90 : index
+          %nev5_5 = vector.extract %s5[5] : vector<8xf32> -> f32
+          view.store %nev5_5, %snap_view[%nes5_5] : f32, view<16384xf32>
+          %nes5_6 = index.add %sidx_l, %k92 : index
+          %nev5_6 = vector.extract %s5[6] : vector<8xf32> -> f32
+          view.store %nev5_6, %snap_view[%nes5_6] : f32, view<16384xf32>
+          %nes5_7 = index.add %sidx_l, %k94 : index
+          %nev5_7 = vector.extract %s5[7] : vector<8xf32> -> f32
+          view.store %nev5_7, %snap_view[%nes5_7] : f32, view<16384xf32>
+          %nes6_0 = index.add %sidx_l, %k96 : index
+          %nev6_0 = vector.extract %s6[0] : vector<8xf32> -> f32
+          view.store %nev6_0, %snap_view[%nes6_0] : f32, view<16384xf32>
+          %nes6_1 = index.add %sidx_l, %k98 : index
+          %nev6_1 = vector.extract %s6[1] : vector<8xf32> -> f32
+          view.store %nev6_1, %snap_view[%nes6_1] : f32, view<16384xf32>
+          %nes6_2 = index.add %sidx_l, %k100 : index
+          %nev6_2 = vector.extract %s6[2] : vector<8xf32> -> f32
+          view.store %nev6_2, %snap_view[%nes6_2] : f32, view<16384xf32>
+          %nes6_3 = index.add %sidx_l, %k102 : index
+          %nev6_3 = vector.extract %s6[3] : vector<8xf32> -> f32
+          view.store %nev6_3, %snap_view[%nes6_3] : f32, view<16384xf32>
+          %nes6_4 = index.add %sidx_l, %k104 : index
+          %nev6_4 = vector.extract %s6[4] : vector<8xf32> -> f32
+          view.store %nev6_4, %snap_view[%nes6_4] : f32, view<16384xf32>
+          %nes6_5 = index.add %sidx_l, %k106 : index
+          %nev6_5 = vector.extract %s6[5] : vector<8xf32> -> f32
+          view.store %nev6_5, %snap_view[%nes6_5] : f32, view<16384xf32>
+          %nes6_6 = index.add %sidx_l, %k108 : index
+          %nev6_6 = vector.extract %s6[6] : vector<8xf32> -> f32
+          view.store %nev6_6, %snap_view[%nes6_6] : f32, view<16384xf32>
+          %nes6_7 = index.add %sidx_l, %k110 : index
+          %nev6_7 = vector.extract %s6[7] : vector<8xf32> -> f32
+          view.store %nev6_7, %snap_view[%nes6_7] : f32, view<16384xf32>
+          %nes7_0 = index.add %sidx_l, %k112 : index
+          %nev7_0 = vector.extract %s7[0] : vector<8xf32> -> f32
+          view.store %nev7_0, %snap_view[%nes7_0] : f32, view<16384xf32>
+          %nes7_1 = index.add %sidx_l, %k114 : index
+          %nev7_1 = vector.extract %s7[1] : vector<8xf32> -> f32
+          view.store %nev7_1, %snap_view[%nes7_1] : f32, view<16384xf32>
+          %nes7_2 = index.add %sidx_l, %k116 : index
+          %nev7_2 = vector.extract %s7[2] : vector<8xf32> -> f32
+          view.store %nev7_2, %snap_view[%nes7_2] : f32, view<16384xf32>
+          %nes7_3 = index.add %sidx_l, %k118 : index
+          %nev7_3 = vector.extract %s7[3] : vector<8xf32> -> f32
+          view.store %nev7_3, %snap_view[%nes7_3] : f32, view<16384xf32>
+          %nes7_4 = index.add %sidx_l, %k120 : index
+          %nev7_4 = vector.extract %s7[4] : vector<8xf32> -> f32
+          view.store %nev7_4, %snap_view[%nes7_4] : f32, view<16384xf32>
+          %nes7_5 = index.add %sidx_l, %k122 : index
+          %nev7_5 = vector.extract %s7[5] : vector<8xf32> -> f32
+          view.store %nev7_5, %snap_view[%nes7_5] : f32, view<16384xf32>
+          %nes7_6 = index.add %sidx_l, %k124 : index
+          %nev7_6 = vector.extract %s7[6] : vector<8xf32> -> f32
+          view.store %nev7_6, %snap_view[%nes7_6] : f32, view<16384xf32>
+          %nes7_7 = index.add %sidx_l, %k126 : index
+          %nev7_7 = vector.extract %s7[7] : vector<8xf32> -> f32
+          view.store %nev7_7, %snap_view[%nes7_7] : f32, view<16384xf32>
+        }
+      }
       %slive = index.cmp ult, %srow, %m : index
       %klc0 = index.add %scol, %k0 : index
       vector.store %kh0, %kh_view[%srow, %klc0] : vector<8xf16>, view<32x136xf16>

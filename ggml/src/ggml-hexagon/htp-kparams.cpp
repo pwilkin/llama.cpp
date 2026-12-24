@@ -502,7 +502,7 @@ static bool htp_kparams_solve_gated_delta_net(
     const struct ggml_tensor * op,
     struct htp_gdn_kernel_params * kparams
 ) {
-    if (opt_gdn_select < 1) {
+    if (opt_gdn_select < 1 || ggml_get_op_params_i32(op, 1) > 1) { // no slot stride
         return false;
     }
 

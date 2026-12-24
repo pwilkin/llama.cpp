@@ -6559,6 +6559,12 @@ struct ggml_tensor * ggml_gated_delta_net(
     return result;
 }
 
+void ggml_gated_delta_net_set_stride(struct ggml_tensor * a, int stride) {
+    GGML_ASSERT(a->op == GGML_OP_GATED_DELTA_NET);
+    GGML_ASSERT(stride >= 1);
+    ggml_set_op_params_i32(a, 1, stride);
+}
+
 // ggml_lightning_indexer
 
 struct ggml_tensor * ggml_lightning_indexer(

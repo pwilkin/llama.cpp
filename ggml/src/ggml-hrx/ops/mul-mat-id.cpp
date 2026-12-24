@@ -1013,19 +1013,9 @@ static int ggml_hrx_moe_swiglu_head(ggml_backend_hrx_context * ctx, const ggml_c
     return k;
 }
 
-// The shared expert has already cast this input to f16. On gfx1151 Qwen4 at 16k the second cast costs
-// 0.84 ms per Q4_K layer. Q5_K needs Q8_K rounding. Below 2048 tokens the saved cast did not pay for reuse.
-static ggml_tensor * ggml_hrx_shared_cast(const ggml_cgraph * g, int i, bool allocated) {
-    const auto * node = g->nodes[i];
-    const auto * w = node->src[0];
-    const auto * x = node->src[1];
-    if (w->type != GGML_TYPE_Q4_K || w->ne[0] != 2048 || w->ne[1] != 512 || w->ne[2] != 256 ||
-        x->op != GGML_OP_RESHAPE || x->type != GGML_TYPE_F32 || x->ne[1] != 1 || x->ne[2] < 2048 || x->ne[2] > 32768 ||
-        x->ne[3] != 1 || !ggml_is_contiguous(x)) {
-        return nullptr;
-    }
-    const auto * input = x->src[0];
-    if (!ggml_is_matrix(input) || input->ne[0] != 2048 || !ggml_is_contiguous(input)) {
+// The F16 copy of input that the shared expert before node i reads, or nullptr. With allocated the copy must still hold its values at node i.
+ggml_tensor * ggml_hrx_f16_copy(const ggml_cgraph * g, int i, const ggml_tensor * input, bool allocated) {
+    if (!ggml_is_matrix(input) || input->type != GGML_TYPE_F32 || input->ne[0] != 2048 || !ggml_is_contiguous(input)) {
         return nullptr;
     }
     for (int j = i - 1; j >= 0 && j >= i - 64; --j) {
@@ -1042,13 +1032,13 @@ static ggml_tensor * ggml_hrx_shared_cast(const ggml_cgraph * g, int i, bool all
             return nullptr;
         }
         if (allocated) {
-            if (!ggml_hrx_tensor_on_device(cast) || ggml_hrx_offset(cast) % 16 || ggml_hrx_overlap(cast, x)) {
+            if (!ggml_hrx_tensor_on_device(cast) || ggml_hrx_offset(cast) % 16 || ggml_hrx_overlap(cast, input)) {
                 return nullptr;
             }
             for (int k = j + 1; k < i; ++k) {
                 const auto * other = g->nodes[k];
                 if (!ggml_op_is_empty(other->op) && (other->flags & GGML_TENSOR_FLAG_COMPUTE) &&
-                    (ggml_hrx_overlap(cast, other) || ggml_hrx_overlap(x, other))) {
+                    (ggml_hrx_overlap(cast, other) || ggml_hrx_overlap(input, other))) {
                     return nullptr;
                 }
             }
@@ -1056,6 +1046,20 @@ static ggml_tensor * ggml_hrx_shared_cast(const ggml_cgraph * g, int i, bool all
         return cast;
     }
     return nullptr;
+}
+
+// The shared expert has already cast the input of these routed gate and up rows to f16. On gfx1151 Qwen4 at 16k the second cast costs
+// 0.84 ms per layer. Below 2048 tokens the saved cast did not pay for reuse.
+static ggml_tensor * ggml_hrx_shared_cast(const ggml_cgraph * g, int i, bool allocated) {
+    const auto * node = g->nodes[i];
+    const auto * w = node->src[0];
+    const auto * x = node->src[1];
+    if ((w->type != GGML_TYPE_Q4_K && w->type != GGML_TYPE_Q5_K) || w->ne[0] != 2048 || w->ne[1] != 512 || w->ne[2] != 256 ||
+        x->op != GGML_OP_RESHAPE || x->type != GGML_TYPE_F32 || x->ne[1] != 1 || x->ne[2] < 2048 || x->ne[2] > 32768 ||
+        x->ne[3] != 1 || !ggml_is_contiguous(x)) {
+        return nullptr;
+    }
+    return ggml_hrx_f16_copy(g, i, x->src[0], allocated);
 }
 
 void ggml_hrx_moe_swiglu_alloc_deps(ggml_backend_hrx_context * ctx, ggml_cgraph * g, ggml_backend_graph_optimize_params * params) {
@@ -1066,6 +1070,11 @@ void ggml_hrx_moe_swiglu_alloc_deps(ggml_backend_hrx_context * ctx, ggml_cgraph 
         const ggml_tensor * t = g->nodes[i];
         if (t->op == GGML_OP_MUL_MAT_ID && t->ne[2] >= 2048) {
             if (auto * cast = ggml_hrx_shared_cast(g, i, false)) {
+                params->add_alloc_dep(params->user_data, cast, g->nodes[i]);
+            }
+        }
+        if (t->op == GGML_OP_MUL_MAT && ggml_get_op_params_i32(t, GGML_MUL_MAT_HRX_ROUTER_SPLIT) == 1) {
+            if (auto * cast = ggml_hrx_f16_copy(g, i, t->src[1], false)) {
                 params->add_alloc_dep(params->user_data, cast, g->nodes[i]);
             }
         }
@@ -1371,6 +1380,20 @@ const ggml_tensor * ggml_hrx_moe_glu_sum(ggml_backend_hrx_context * ctx, const g
         }
     }
     return mt.down && mt.out && mt.down->ne[0] == 2048 && mt.gu->src[2]->ne[0] == 8 ? mt.out : nullptr;
+}
+
+const ggml_tensor * ggml_hrx_moe_glu_copy(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i) {
+    ggml_hrx_moe_glu_match mt;
+    std::vector<int> own;
+    if (g->nodes[i]->ne[2] < 2048 || ggml_hrx_moe_glu_match_at(ctx, g, i, own, mt)) {
+        return nullptr;
+    }
+    mt = ggml_hrx_moe_glu_match();
+    if (!ggml_hrx_moe_swiglu_match_at(ctx, g, i, mt)) {
+        return nullptr;
+    }
+    mt.glu.up = mt.up->src[0];
+    return ggml_hrx_qwen4_gate(ctx, mt.gu, mt.gu->src[0], mt.gu->src[1]->ne[1], &mt.glu, nullptr) ? ggml_hrx_shared_cast(g, i, true) : nullptr;
 }
 
 int ggml_hrx_fuse_moe_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed) {

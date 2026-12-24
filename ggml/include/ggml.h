@@ -2533,6 +2533,9 @@ extern "C" {
             struct ggml_tensor  * state,
             int64_t               K);
 
+    // slot s keeps the state s * stride tokens back (default 1). All K slots are written if n_tokens > (K - 1) * stride.
+    GGML_API void ggml_gated_delta_net_set_stride(struct ggml_tensor * a, int stride);
+
     // DSA lightning indexer
     //
     // q:       [n_embd_idx, n_head_idx, n_batch, ne3 ]

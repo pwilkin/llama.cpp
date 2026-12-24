@@ -1458,7 +1458,7 @@ std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen4exp::graph::build_qkvz(
     ggml_tensor * z = build_lora_mm(layer.wqkv_gate, input, layer.wqkv_gate_s);
 
     // On gfx1151 the 4096-token GDN panel took 128 ms with shared F16 input vs 162 ms from F32. Only the r256 panel reads F16.
-    // Alpha and beta still read the F32 mix.
+    // On HRX alpha and beta read this copy too, and the mix leaves out the F32 rows when nothing else reads them.
     auto can_stage = [&](const ggml_tensor * mm, int64_t rows) {
         return mm->op == GGML_OP_MUL_MAT && mm->src[1] == input && mm->ne[0] == rows && mm->ne[1] == n_seq_tokens &&
                mm->src[0]->type == GGML_TYPE_Q8_0 && ggml_is_contiguous(mm->src[0]) && ggml_is_matrix(mm->src[0]) &&
@@ -2971,7 +2971,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
             !(il >= 0 && hparams.swiglu_clamp_shexp[il] > 1e-6f)) {
         const auto & layer = model.layers[il];
         // gfx1151, Qwen4 at 4096 tokens: the shared GLU and down projection took 51 ms vs 64 ms with separate staging.
-        const bool stage = layer.ffn_down_shexp && n_tokens >= 512 && n_tokens <= 32768 && n_tokens % 128 == 0 &&
+        const bool stage = layer.ffn_down_shexp && n_tokens >= 512 && n_tokens <= 32768 &&
             cur->type == GGML_TYPE_F32 && ggml_is_matrix(cur) && ggml_is_contiguous(cur) && cur->ne[0] == 2048 && cur->ne[1] == n_tokens &&
             loras->empty() && !layer.ffn_up_shexp_s && !layer.ffn_gate_shexp_s && !layer.ffn_down_shexp_s &&
             ggml_are_same_shape(layer.ffn_up_shexp, layer.ffn_gate_shexp) && layer.ffn_up_shexp->ne[1] == 512 &&
@@ -2988,7 +2988,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, co
         cb(shexp_act, "ffn_swiglu", il);
         if (stage) {
             // Keep the GLU destination separate from the staged input. The down projection reads it before the next layer.
-            shexp_act = ggml_cpy(ctx0, shexp_act, pad_buf(&shexp_buf, 512, n_tokens, "ffn_swiglu-stage"));
+            // The kernel stores whole tiles of 128 tokens.
+            ggml_tensor * buf = pad_buf(&shexp_buf, 512, GGML_PAD(n_tokens, 128), "ffn_swiglu-stage");
+            ggml_tensor * dst = n_tokens % 128 == 0 ? buf : ggml_view_2d(ctx0, buf, 512, n_tokens, buf->nb[1], 0);
+            shexp_act = ggml_cpy(ctx0, shexp_act, dst);
         }
         ggml_build_forward_expand(gf, shexp_act);
         if (qwen4exp_on_hrx_gfx1151(layer.ffn_gate_shexp) && n_tokens <= 4 && loras->empty() && layer.ffn_gate_inp_shexp &&
@@ -3192,6 +3195,9 @@ void llama_model_qwen4exp::prefetch_begin(std::unique_ptr<llama_model_prefetch> 
         return;   // an embd (image) batch, or decode-sized: a few rows are cheaper than a thread
     }
     const ggml_tensor * tab = pmodel.per_layer_tok_embd;
+    if (ple_gathers_on_device(std::min<int64_t>(n, n_ubatch))) {
+        return;
+    }
     const bool host = pmodel.ple_disk || (tab && tab->data && tab->buffer && ggml_backend_buffer_is_host(tab->buffer));
     if (!host) {
         return;   // the table lives on a device: the graph gathers it
@@ -3469,11 +3475,11 @@ void llm_graph_input_ple::set_input(const llama_ubatch * ubatch) {
     // predecessors come from the KV cells (ext.tok); apply_ubatch() already stored this ubatch, so its own tokens count too
     mctx->get_prev_tokens(*ubatch, n_prev, prev);
 
+    std::vector<int64_t> ctx(n_gram);
     for (int64_t i = 0; i < n_tokens; ++i) {
         // an EOS in the window resets everything at or before it
         // a missing predecessor (before the sequence start, or no cached cell) reads as EOS
         // the EOS of the token itself does not cut its own context, as in the reference
-        std::vector<int64_t> ctx(n_gram);
         ctx[0] = tok_of(i);
         bool cut = false;
         for (int64_t s = 1; s < n_gram; ++s) {
@@ -3630,6 +3636,10 @@ bool llama_model_qwen4exp::reads_device_drafts() const {
     return hparams.ple_n_heads > 0 && ple_device_table() != nullptr && ple_hash_desc[0] != 0;
 }
 
+bool llama_model_qwen4exp::ple_gathers_on_device(int64_t n_tokens) const {
+    return n_tokens > 4 && n_tokens <= 65536 && per_layer_tok_embd_s == nullptr && hparams.ple_head_dim == 128 && ple_device_table() != nullptr;
+}
+
 ggml_tensor * llama_model_qwen4exp::ple_device_table() const {
     if (!ple_disk || ple_exl3_bias || ple_disk->type() != GGML_TYPE_IQ4_NL) {
         return nullptr;
@@ -3709,7 +3719,7 @@ static void qwen4exp_ple_gather_cpu(ggml_tensor * dst, int ith, int nth, void * 
     const auto * desc = (const uint64_t *) userdata;
     const llama_model_qwen4exp * pmodel = nullptr;
     memcpy(&pmodel, &desc[2], sizeof(pmodel));
-    qwen4exp_ple_gather_sync(*pmodel, (const int32_t *) dst->src[0]->data, 64, (float *) dst->data);
+    qwen4exp_ple_gather_sync(*pmodel, (const int32_t *) dst->src[0]->data, ggml_nelements(dst->src[0]), (float *) dst->data);
 }
 
 ggml_tensor * llama_model_qwen4exp::graph::build_spec_ple(ggml_tensor * rows) {
@@ -3726,7 +3736,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_spec_ple(ggml_tensor * rows) {
     qmodel.ple_gather_desc[1] = (uint64_t) chunk;
     const llama_model_qwen4exp * self = &qmodel;
     memcpy(&qmodel.ple_gather_desc[2], &self, sizeof(self));
-    ggml_tensor * emb = ggml_custom_4d(ctx0, GGML_TYPE_F32, hparams.ple_head_dim, 64, 1, 1, srcs, 7, qwen4exp_ple_gather_cpu, 1,
+    ggml_tensor * emb = ggml_custom_4d(ctx0, GGML_TYPE_F32, hparams.ple_head_dim, ggml_nelements(rows), 1, 1, srcs, 7, qwen4exp_ple_gather_cpu, 1,
                                        (void *) qmodel.ple_gather_desc.data());
     ggml_set_name(emb, "ple_gather");
     emb = ggml_reshape_2d(ctx0, emb, hparams.ple_head_dim * hparams.ple_n_heads, n_tokens);
@@ -3746,13 +3756,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_inp_ple(
     const auto & qmodel = static_cast<const llama_model_qwen4exp &>(model);
     ggml_tensor * rows = nullptr;
     ggml_tensor * emb  = nullptr;
-    ggml_tensor * dev_table = nullptr; // the device table serves only the verify batches of build_spec_ple
+    // the device reads the rows of a prompt from the imported table: on the host 16384 tokens need 134 MB of F32 rows
+    const bool dev_gather = qmodel.ple_gathers_on_device(n_tokens);
 
     // A host-resident table (memory-mapped or loaded into RAM) is gathered on the host too: a
     // get_rows node on the CPU backend would cut the graph into three splits (GPU, CPU, GPU) with
     // an extra graph launch and a device sync per ubatch. Only a table that lives on a device is
     // gathered by the graph.
-    const bool host_gather = !dev_table && (qmodel.ple_disk || qmodel.ple_exl3_bias ||
+    const bool host_gather = !dev_gather && (qmodel.ple_disk || qmodel.ple_exl3_bias ||
         (model.per_layer_tok_embd && model.per_layer_tok_embd->buffer && ggml_backend_buffer_is_host(model.per_layer_tok_embd->buffer)));
 
     if (host_gather) {
@@ -3768,9 +3779,12 @@ ggml_tensor * llama_model_qwen4exp::graph::build_inp_ple(
     }
     res->add_input(std::move(ple_inp));
 
+    if (dev_gather) {
+        return build_spec_ple(rows);
+    }
     if (rows != nullptr) {
         // gather then flatten the heads: get_rows lays the head dimension out slowest, as the reference does
-        emb = ggml_get_rows(ctx0, dev_table ? dev_table : model.per_layer_tok_embd, rows);
+        emb = ggml_get_rows(ctx0, model.per_layer_tok_embd, rows);
     }
     if (model.per_layer_tok_embd_s) {
         emb = ggml_scale(ctx0, emb, model.per_layer_tok_embd_scale);

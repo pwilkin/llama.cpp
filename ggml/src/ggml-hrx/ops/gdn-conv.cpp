@@ -29,11 +29,13 @@ static bool ggml_hrx_gconv_f32(const ggml_tensor * t) {
            t->nb[2] % sizeof(float) == 0 && t->nb[3] % sizeof(float) == 0 && ggml_nbytes(t) < INT_MAX;
 }
 
-// Nothing but the nodes a and b (or empty ones) reads t or a view of t, from node k on.
-static bool ggml_hrx_gconv_read_by(const ggml_cgraph * g, int k, const ggml_tensor * t, const ggml_tensor * a, const ggml_tensor * b) {
-    for (int j = k + 1; j < g->n_nodes; ++j) {
+// Nothing but the nodes a, b and c (or empty ones) reads t or a view of t, from node k on.
+static bool ggml_hrx_gconv_read_by(const ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int k, const ggml_tensor * t, const ggml_tensor * a, const ggml_tensor * b,
+                                   const ggml_tensor * c = nullptr) {
+    const int end = ggml_hrx_last_ref(ctx, g, t);
+    for (int j = k + 1; j <= end; ++j) {
         const ggml_tensor * n = g->nodes[j];
-        if (n == a || n == b || ggml_op_is_empty(n->op) || ggml_is_empty(n)) {
+        if (n == a || n == b || n == c || ggml_op_is_empty(n->op) || ggml_is_empty(n)) {
             continue;
         }
         for (int s = 0; s < GGML_MAX_SRC; ++s) {
@@ -77,7 +79,7 @@ static bool ggml_hrx_gconv_slot_order(const ggml_cgraph * g, int i, const ggml_t
     return true;
 }
 
-static bool ggml_hrx_gconv_match_at(const ggml_cgraph * g, int i, ggml_hrx_gconv_match & m) {
+static bool ggml_hrx_gconv_match_at(const ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, ggml_hrx_gconv_match & m) {
     const ggml_tensor * conv = g->nodes[i];
     const ggml_tensor * x    = conv->src[0];
     const ggml_tensor * w    = conv->src[1];
@@ -122,7 +124,7 @@ static bool ggml_hrx_gconv_match_at(const ggml_cgraph * g, int i, ggml_hrx_gconv
             k_store = k;
         }
     }
-    if (k_store < 0 || !ggml_hrx_gconv_read_by(g, k_x, x, conv, g->nodes[k_store])) {
+    if (k_store < 0 || !ggml_hrx_gconv_read_by(ctx, g, k_x, x, conv, g->nodes[k_store])) {
         return false;
     }
     // x itself is read by nothing else, so the views of it that the store reads are its only other readers
@@ -166,7 +168,7 @@ static bool ggml_hrx_gconv_match_at(const ggml_cgraph * g, int i, ggml_hrx_gconv
         const int           k_g    = ggml_hrx_node_index(g, root, k_x - 1, GGML_HRX_GCONV_MAX_DIST);
         if (S != 1 || k_g < 0 || past->view_offs != 0 || root->type != GGML_TYPE_F32 || root->ne[0] != 3 * C || (root->flags & GGML_TENSOR_FLAG_OUTPUT) != 0 ||
             states == nullptr || !ggml_hrx_gconv_f32(states) || !ggml_is_contiguous(states) || states->ne[0] != 3 * C || states->ne[2] != 1 ||
-            states->ne[3] != 1 || ids == nullptr || ids->type != GGML_TYPE_I32 || ggml_nelements(ids) < 1 || !ggml_hrx_gconv_read_by(g, k_g, root, x, nullptr)) {
+            states->ne[3] != 1 || ids == nullptr || ids->type != GGML_TYPE_I32 || ggml_nelements(ids) < 1 || !ggml_hrx_gconv_read_by(ctx, g, k_g, root, x, nullptr)) {
             return false;
         }
         for (int k = k_g + 1; k < i; ++k) {
@@ -228,7 +230,7 @@ static bool ggml_hrx_gconv_run(ggml_backend_hrx_context * ctx, const ggml_hrx_gc
 
 int ggml_hrx_fuse_gdn_conv(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed) {
     ggml_hrx_gconv_match m;
-    if (cgraph->nodes[i]->op != GGML_OP_SSM_CONV || !ggml_hrx_gconv_match_at(cgraph, i, m)) {
+    if (cgraph->nodes[i]->op != GGML_OP_SSM_CONV || !ggml_hrx_gconv_match_at(ctx, cgraph, i, m)) {
         return -1;
     }
     if (absorbed != nullptr) {
@@ -252,9 +254,22 @@ struct ggml_hrx_gdn_panel_match {
     ggml_tensor *       past  = nullptr;
     const ggml_tensor * taps  = nullptr;
     const ggml_tensor * state = nullptr;
+    const ggml_tensor * snap  = nullptr; // the state after the first n_snap tokens, or nullptr
+    int64_t             n_snap = 0;
     const ggml_tensor * silu  = nullptr;
     int                 last  = -1;
 };
+
+// store = CPY(VIEW(x)) of the three columns of x that end before token n.
+static bool ggml_hrx_gdn_panel_store_ok(const ggml_cgraph * g, const ggml_tensor * store, const ggml_tensor * x, int64_t n) {
+    const ggml_tensor * last = store->src[0];
+    return store->op == GGML_OP_CPY && last != nullptr && last->op == GGML_OP_VIEW && last->src[0] == x &&
+           last->view_src == x && last->view_offs == (size_t) n * sizeof(float) && last->type == GGML_TYPE_F32 &&
+           last->ne[0] == 3 && last->ne[1] == x->ne[1] && last->ne[2] == 1 && last->ne[3] == 1 &&
+           last->nb[0] == sizeof(float) && last->nb[1] == x->nb[1] && ggml_hrx_only_used_by(g, last, 1) &&
+           ggml_hrx_gconv_f32(store) && ggml_is_contiguous(store) &&
+           store->ne[0] == 3 * x->ne[1] && store->ne[1] == 1 && store->ne[2] == 1 && store->ne[3] == 1;
+}
 
 static bool ggml_hrx_gdn_panel_match_at(const ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, ggml_hrx_gdn_panel_match & m) {
     const ggml_tensor * mm = g->nodes[i];
@@ -280,7 +295,17 @@ static bool ggml_hrx_gdn_panel_match_at(const ggml_backend_hrx_context * ctx, co
         return false;
     }
     const int k_store = ggml_hrx_next_node(g, k_x);
-    const int k_conv  = k_store >= 0 ? ggml_hrx_next_node(g, k_store) : -1;
+    int       k_conv  = k_store >= 0 ? ggml_hrx_next_node(g, k_store) : -1;
+    const ggml_tensor * snap = nullptr;
+    if (k_conv >= 0 && g->nodes[k_conv]->op == GGML_OP_CPY) {
+        // A second state at the end of a 64-token panel. The projection keeps these rows for the next panel.
+        snap = g->nodes[k_conv];
+        m.n_snap = snap->src[0]->view_offs / sizeof(float);
+        if (m.n_snap < 64 || m.n_snap >= n || m.n_snap % 64 != 0 || !ggml_hrx_gdn_panel_store_ok(g, snap, x, m.n_snap)) {
+            return false;
+        }
+        k_conv = ggml_hrx_next_node(g, k_conv);
+    }
     const int k_silu  = k_conv >= 0 ? ggml_hrx_next_node(g, k_conv) : -1;
     if (k_silu < 0) {
         return false;
@@ -288,14 +313,8 @@ static bool ggml_hrx_gdn_panel_match_at(const ggml_backend_hrx_context * ctx, co
     const ggml_tensor * store = g->nodes[k_store];
     const ggml_tensor * conv  = g->nodes[k_conv];
     const ggml_tensor * silu  = g->nodes[k_silu];
-    const ggml_tensor * last  = store->src[0];
     const ggml_tensor * taps  = conv->src[1];
-    if (store->op != GGML_OP_CPY || last == nullptr || last->op != GGML_OP_VIEW || last->src[0] != x ||
-        last->view_src != x || last->view_offs != (size_t) n * sizeof(float) || last->type != GGML_TYPE_F32 ||
-        last->ne[0] != 3 || last->ne[1] != C || last->ne[2] != 1 || last->ne[3] != 1 ||
-        last->nb[0] != sizeof(float) || last->nb[1] != x->nb[1] || !ggml_hrx_only_used_by(g, x, 2) ||
-        !ggml_hrx_only_used_by(g, last, 1) || !ggml_hrx_gconv_f32(store) || !ggml_is_contiguous(store) ||
-        store->ne[0] != 3 * C || store->ne[1] != 1 || store->ne[2] != 1 || store->ne[3] != 1 ||
+    if (!ggml_hrx_gdn_panel_store_ok(g, store, x, n) || !ggml_hrx_only_used_by(g, x, snap ? 3 : 2) ||
         conv->op != GGML_OP_SSM_CONV || conv->src[0] != x || !ggml_hrx_only_used_by(g, conv, 1) ||
         !ggml_hrx_gconv_f32(taps) || !ggml_is_contiguous(taps) || taps->ne[0] != 4 || taps->ne[1] != C ||
         taps->ne[2] != 1 || taps->ne[3] != 1 || silu->op != GGML_OP_UNARY ||
@@ -303,7 +322,7 @@ static bool ggml_hrx_gdn_panel_match_at(const ggml_backend_hrx_context * ctx, co
         !ggml_is_contiguous(silu) || !ggml_are_same_shape(silu, mm)) {
         return false;
     }
-    if (!ggml_hrx_gconv_read_by(g, i, mm, x, nullptr) || !ggml_hrx_gconv_read_by(g, k_x, x, store, conv)) {
+    if (!ggml_hrx_gconv_read_by(ctx, g, i, mm, x, nullptr) || !ggml_hrx_gconv_read_by(ctx, g, k_x, x, store, conv, snap)) {
         return false;
     }
     // Fold CONT(PERMUTE(RESHAPE(silu))) only for the head-major scan layout.
@@ -337,8 +356,17 @@ static bool ggml_hrx_gdn_panel_match_at(const ggml_backend_hrx_context * ctx, co
         ggml_hrx_overlap(mm->src[0], mm->src[1]) || ggml_hrx_overlap(mm->src[0], taps) || ggml_hrx_overlap(mm->src[1], taps)) {
         return false;
     }
+    if (snap) {
+        // Panel zero writes this state while other panels still run.
+        for (const ggml_tensor * t : std::initializer_list<const ggml_tensor *>{ mm->src[0], mm->src[1], taps, store, silu, past }) {
+            if (ggml_hrx_overlap(snap, t)) {
+                return false;
+            }
+        }
+    }
     m.past  = past;
     m.taps  = taps;
+    m.snap  = snap;
     m.state = store;
     m.silu  = silu;
     m.last  = end;
@@ -358,7 +386,7 @@ int ggml_hrx_fuse_gdn_conv_panel(ggml_backend_hrx_context * ctx, const ggml_cgra
     desc.symbol = tail ? "ggml_gdn_conv_panel_edges_tail" : "ggml_gdn_conv_panel_edges";
     const bool scan = match.silu->op == GGML_OP_CONT;
     const bool packed = ggml_hrx_gdn_packed(ctx, i);
-    desc.config = { { "ggml.gdn.scan_rows", scan ? "1" : "0" }, { "ggml.gdn.packed", packed ? "1" : "0" } };
+    desc.config = { { "ggml.gdn.scan_rows", scan ? "1" : "0" }, { "ggml.gdn.packed", packed ? "1" : "0" }, { "ggml.gdn.snap", match.snap ? "1" : "0" } };
     ggml_hrx_kernel * project = ggml_hrx_gdn_panel_mul_mat_kernel(ctx, mm->src[0]->type, n, mm->src[1]->type == GGML_TYPE_F16, scan, packed);
     ggml_hrx_kernel * repair  = ggml_hrx_get_kernel(ctx->device, desc);
     if (project == nullptr || repair == nullptr) {
@@ -371,7 +399,10 @@ int ggml_hrx_fuse_gdn_conv_panel(ggml_backend_hrx_context * ctx, const ggml_cgra
     if (absorbed != nullptr) {
         return match.last;
     }
-    const std::vector<const ggml_tensor *> writes = { match.silu, match.state };
+    std::vector<const ggml_tensor *> writes = { match.silu, match.state };
+    if (match.snap) {
+        writes.push_back(match.snap);
+    }
     ctx->dispatch_writes = &writes;
     // The projection can overwrite the history. Panel zero reads each channel before it updates the same state slot.
     const ggml_tensor * history = match.past;
@@ -384,7 +415,7 @@ int ggml_hrx_fuse_gdn_conv_panel(ggml_backend_hrx_context * ctx, const ggml_cgra
         history = match.state;
     }
     const bool ok = ggml_hrx_gdn_panel_mul_mat(ctx, project, mm, match.taps, edges, match.silu) &&
-                    ggml_hrx_dispatch(ctx, repair, { n }, { n }, { history, match.taps, edges, match.silu, match.state });
+                    ggml_hrx_dispatch(ctx, repair, { n }, { n, match.n_snap }, { history, match.taps, edges, match.silu, match.state, match.snap ? match.snap : match.state });
     ctx->dispatch_writes = nullptr;
     if (!ok) {
         GGML_ABORT("%s: failed to run node %d (%s)", __func__, i, mm->name);

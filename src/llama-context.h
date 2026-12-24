@@ -42,6 +42,14 @@ struct llama_memory_buffer {
 
 using llama_memory_buffers = std::map<ggml_backend_buffer_type_t, llama_memory_buffer>;
 
+// a tensor range of a saved state and its place in the state data
+struct llama_io_tensor_range {
+    ggml_tensor * tensor;
+    size_t data_offset;
+    size_t size;
+    size_t offset;
+};
+
 struct llama_context {
     // init scheduler and compute buffers, reserve worst-case graphs
     llama_context(
@@ -136,6 +144,7 @@ struct llama_context {
     bool set_embeddings_nextn_dev(bool value);
     bool get_h_nextn_rows(int64_t row0, int64_t n_rows, float * out);
     bool set_h_nextn_rows(int64_t row0, int64_t n_rows, const float * data);
+    bool copy_h_nextn_row(int64_t row_src, int64_t row_dst);
 
     // state rows read from the h_nextn device buffer of ctx_src, see llama_set_ctx_state_src()
     bool set_ctx_state_src(llama_context * ctx_src);
@@ -189,6 +198,11 @@ struct llama_context {
 
     size_t state_seq_get_data(llama_seq_id seq_id,       uint8_t * dst, size_t size, llama_state_seq_flags flags);
     size_t state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags);
+    void   state_seq_finish();
+
+    bool    set_rs_snapshot(bool value);
+    bool      rs_snapshot_fits(llama_seq_id seq_id, llama_pos pos, int32_t n_tokens) const;
+    llama_pos rs_snapshot_pos() const;
 
     bool state_load_file(
             const char * filepath,
@@ -493,8 +507,9 @@ private:
     };
     struct verifier_graph_cache {
         static constexpr uint32_t max_width = 4;
-        std::array<verifier_graph_slot, max_width + 1> parked;
-        std::array<uint64_t, max_width + 1> submitted {}; // n_submitted at the last graph of each width
+        static constexpr uint32_t tail      = max_width + 1; // the last tokens of a prompt, queued behind the rest of it
+        std::array<verifier_graph_slot, tail + 1> parked;
+        std::array<uint64_t, tail + 1> submitted {}; // n_submitted at the last graph of each width
         uint32_t active_width = 0;
     };
     std::unique_ptr<verifier_graph_cache> verifier_graphs;
@@ -502,6 +517,8 @@ private:
     uint64_t n_submitted = 0; // graphs sent to the backends
     uint64_t n_completed = 0; // n_submitted at the last synchronize()
     bool graph_done() const;  // the last run of the active graph is complete
+    bool tail_queued = false; // the current graph is a prompt tail whose own buffers are idle
+    void                 (*record_ahead)(ggml_backend_t backend, bool enable) = nullptr; // HRX: record a graph at its first run
     struct draft_chain {
         bool invalidated = false;
         int step = 0;
@@ -573,11 +590,24 @@ private:
     ggml_backend_t          h_nextn_backend = nullptr;
     ggml_backend_event_ptr  ev_h_nextn_written;
     ggml_backend_event_ptr  ev_h_nextn_read;
+    ggml_backend_event_ptr  ev_h_nextn_copied; // the last copy_h_nextn_row()
     bool ev_h_nextn_written_recorded = false;
     bool ev_h_nextn_read_recorded    = false;
+    bool ev_h_nextn_copied_recorded  = false;
 
     // keep copies of the per-sequence memory on the device
     std::map<llama_seq_id, llama_memory_buffers> mem_storage;
+
+    // device copies of a state_seq_get_data() with LLAMA_STATE_SEQ_FLAGS_QUEUED until state_seq_finish()
+    struct queued_state {
+        ggml_context_ptr                 ctx;
+        ggml_backend_buffer_ptr          buf;
+        ggml_backend_event_ptr           ready;
+        std::vector<const ggml_tensor *> copies;
+        std::vector<size_t>              dst_offs;
+        uint8_t *                        dst = nullptr;
+    } queued;
+    bool state_seq_queue(const std::vector<llama_io_tensor_range> & ranges, uint8_t * dst);
 
     bool has_evaluated_once = false;
 

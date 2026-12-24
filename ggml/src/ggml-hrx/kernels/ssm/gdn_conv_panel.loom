@@ -22,6 +22,8 @@ func.def inline @ggml_hrx_gdn_panel_silu(%w0: f32, %w1: f32, %w2: f32, %w3: f32,
 
 config.decl @ggml.gdn.packed : %value: index where [range(%value, 0, 1)]
 config.decl @ggml.gdn.scan_rows : %v: index where [range(%v, 0, 1)]
+// 1: the edge kernel also stores the history after the first n_snap tokens, a multiple of 64.
+config.decl @ggml.gdn.snap : %v: index where [range(%v, 0, 1)]
 
 func.def inline @ggml_hrx_gdn_panel_store(%out: buffer, %nt: index, %ch: index, %t: index, %y: f32) {
   %zero = index.constant 0 : offset
@@ -306,7 +308,7 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_conv_panel_q8_wide") @ggml_gdn_
 }
 
 // One lane owns the first three outputs and the history update of its channel.
-func.def inline @ggml_hrx_gdn_panel_edges(%n_tokens_in: index, %past: buffer, %weight: buffer, %raw: buffer, %out: buffer, %state: buffer, %allow_tail: i1) {
+func.def inline @ggml_hrx_gdn_panel_edges(%n_tokens_in: index, %past: buffer, %weight: buffer, %raw: buffer, %out: buffer, %state: buffer, %allow_tail: i1, %n_snap_in: index, %snap: buffer) {
   %n_tokens = index.assume %n_tokens_in [range(%n_tokens_in, 256, 32768)] : index
   %zero = index.constant 0 : offset
   %c0 = index.constant 0 : index
@@ -401,6 +403,22 @@ func.def inline @ggml_hrx_gdn_panel_edges(%n_tokens_in: index, %past: buffer, %w
       %x = view.load %raw_view[%e, %ch] : view<[%n_edges]x8192xf32> -> f32
       view.store %x, %s_view[%ch, %at] : f32, view<8192x3xf32>
     }
+    %snap_cfg = config.get @ggml.gdn.snap : index
+    %use_snap = index.cmp ne, %snap_cfg, %c0 : index
+    scf.if %use_snap {
+      %n_snap = index.assume %n_snap_in [range(%n_snap_in, 64, 32768), multiple_of(%n_snap_in, 64)] : index
+      %sn_view = buffer.view %snap[%zero] : buffer -> view<8192x3xf32>
+      %sn_tiles = index.div %n_snap, %c64 : index
+      %sn_end = index.mul %sn_tiles, %c6 : index
+      %sn_base = index.sub %sn_end, %c3 : index
+      scf.for %i = [%c0 to %c3 step %c1] unroll {
+        %at = index.assume %i [range(%i, 0, 2)] : index
+        %e_v = index.add %sn_base, %at : index
+        %e = index.assume %e_v [range(%e_v, 0, 3071), lt(%e_v, %n_edges)] : index
+        %x = view.load %raw_view[%e, %ch] : view<[%n_edges]x8192xf32> -> f32
+        view.store %x, %sn_view[%ch, %at] : f32, view<8192x3xf32>
+      }
+    }
   }
   func.return
 }
@@ -412,9 +430,9 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_conv_panel_edges") @ggml_gdn_co
   %c256 = index.constant 256 : index
   %tiles = index.div %n_tokens, %c64 : index
   kernel.launch.config workgroups(%tiles, %c32, %c1) workgroup_size(%c256, %c1, %c1) : index
-} launch(%n_tokens_in: index, %past: buffer, %weight: buffer, %raw: buffer, %out: buffer, %state: buffer) {
+} launch(%n_tokens_in: index, %n_snap_in: index, %past: buffer, %weight: buffer, %raw: buffer, %out: buffer, %state: buffer, %snap: buffer) {
   %tail = scalar.constant false : i1
-  func.call @ggml_hrx_gdn_panel_edges(%n_tokens_in, %past, %weight, %raw, %out, %state, %tail) : (index, buffer, buffer, buffer, buffer, buffer, i1) -> ()
+  func.call @ggml_hrx_gdn_panel_edges(%n_tokens_in, %past, %weight, %raw, %out, %state, %tail, %n_snap_in, %snap) : (index, buffer, buffer, buffer, buffer, buffer, i1, index, buffer) -> ()
   kernel.return
 }
 
@@ -427,8 +445,8 @@ kernel.def target(@ggml_wave32) export("ggml_gdn_conv_panel_edges_tail") @ggml_g
   %padded = index.add %n_tokens, %c63 : index
   %tiles = index.div %padded, %c64 : index
   kernel.launch.config workgroups(%tiles, %c32, %c1) workgroup_size(%c256, %c1, %c1) : index
-} launch(%n_tokens_in: index, %past: buffer, %weight: buffer, %raw: buffer, %out: buffer, %state: buffer) {
+} launch(%n_tokens_in: index, %n_snap_in: index, %past: buffer, %weight: buffer, %raw: buffer, %out: buffer, %state: buffer, %snap: buffer) {
   %tail = scalar.constant true : i1
-  func.call @ggml_hrx_gdn_panel_edges(%n_tokens_in, %past, %weight, %raw, %out, %state, %tail) : (index, buffer, buffer, buffer, buffer, buffer, i1) -> ()
+  func.call @ggml_hrx_gdn_panel_edges(%n_tokens_in, %past, %weight, %raw, %out, %state, %tail, %n_snap_in, %snap) : (index, buffer, buffer, buffer, buffer, buffer, i1, index, buffer) -> ()
   kernel.return
 }

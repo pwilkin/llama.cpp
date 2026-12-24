@@ -651,6 +651,9 @@ bool ggml_hrx_dispatch(ggml_backend_hrx_context * ctx, ggml_hrx_kernel * kernel,
             GGML_LOG_ERROR("%s: tensor %s is not in an HRX buffer\n", __func__, t != nullptr ? t->name : "(null)");
             return false;
         }
+        if (ggml_hrx_f16_only(ctx, t) || ggml_hrx_hc_tiles_wanted(ctx, t)) {
+            GGML_ABORT("%s: %s uses the F32 rows of %s, which has F16 values only", __func__, kernel->symbol.c_str(), t->name);
+        }
         auto * bctx = (ggml_hrx_buffer_context *) ggml_hrx_tensor_buffer(t)->context;
         refs.push_back({ bctx->buffer, ggml_hrx_tensor_offset(t), ggml_nbytes(t) });
     }
@@ -807,7 +810,7 @@ static void ggml_backend_hrx_free(ggml_backend_t backend) {
     if (ctx->hc_sync != nullptr) {
         ggml_backend_buffer_free(ctx->hc_sync);
     }
-    for (auto * stage : { &ctx->scratch, &ctx->proj_stage, &ctx->out_stage, &ctx->v_stage }) {
+    for (auto * stage : { &ctx->scratch, &ctx->proj_stage, &ctx->out_stage, &ctx->v_stage, &ctx->k_stage, &ctx->hc_inv, &ctx->hc_block }) {
         for (ggml_backend_buffer_t buffer : stage->buffers) {
             ggml_backend_buffer_free(buffer);
         }
@@ -947,7 +950,7 @@ static const ggml_tensor * ggml_hrx_ple_hash_consts(const ggml_tensor * op) {
     return consts != nullptr && ggml_hrx_tensor_on_device(consts) ? consts : nullptr;
 }
 
-// GGML_OP_CUSTOM with this tag: the Qwen4 PLE gather of 64 IQ4_NL rows of 128 values from a table bound as six views
+// GGML_OP_CUSTOM with this tag: the Qwen4 PLE gather of IQ4_NL rows of 128 values from a table bound as six views
 // (src[1..6]) of userdata[1] rows each, src[0] the global row indices.
 static constexpr uint64_t GGML_HRX_PLE_GATHER_TAG = 0x3152454854414750ull;
 
@@ -967,16 +970,16 @@ static int64_t ggml_hrx_ple_gather_chunk(const ggml_tensor * op) {
             return 0;
         }
     }
-    return op->src[0] && op->src[0]->type == GGML_TYPE_I32 && ggml_nelements(op->src[0]) == 64 &&
-           op->type == GGML_TYPE_F32 && ggml_nelements(op) == 64*128 ? (int64_t) desc[1] : 0;
+    return op->src[0] && op->src[0]->type == GGML_TYPE_I32 && ggml_is_contiguous(op->src[0]) && ggml_nelements(op->src[0]) <= 1 << 20 &&
+           op->type == GGML_TYPE_F32 && ggml_is_contiguous(op) && ggml_nelements(op) == ggml_nelements(op->src[0])*128 ? (int64_t) desc[1] : 0;
 }
 
 static bool ggml_hrx_op_ple_gather(ggml_backend_hrx_context * ctx, const ggml_tensor * node) {
-    const int64_t chunk = ggml_hrx_ple_gather_chunk(node);
+    const int64_t chunk = ggml_hrx_ple_gather_chunk(node), n_rows = chunk > 0 ? ggml_nelements(node->src[0]) : 0;
     ggml_hrx_kernel_desc desc;
     desc.file   = "rows/qwen4_ple_gather.loom";
     desc.symbol = "ggml_qwen4_ple_gather";
-    return chunk > 0 && ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), {}, { chunk },
+    return chunk > 0 && ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, desc), { (n_rows + 63)/64 }, { chunk, n_rows },
                                           { node->src[0], node->src[1], node->src[2], node->src[3], node->src[4], node->src[5],
                                             node->src[6], node });
 }
@@ -1123,6 +1126,12 @@ static bool ggml_hrx_run_nodes(ggml_backend_hrx_context * ctx, const ggml_cgraph
     }
     ctx->proj_stage_src = nullptr;
     ctx->v_stage_src    = nullptr;
+    ctx->hc_inv_src     = nullptr;
+    ctx->hc_block_src   = nullptr;
+    struct plan_scope {
+        ggml_backend_hrx_context * ctx;
+        ~plan_scope() { ggml_hrx_fuse_plan_end(ctx); }
+    } scope{ ctx };
     ggml_hrx_fuse_plan(ctx, cgraph);
     ggml_hrx_autofuse_plan(ctx, cgraph);
     for (int i = 0; i < cgraph->n_nodes; i++) {
@@ -1222,20 +1231,28 @@ static ggml_backend_hrx_context::node_props ggml_hrx_node_props(const ggml_tenso
 
 // Returns true if the graph has the same nodes, shapes and addresses as the last time it ran.
 static bool ggml_hrx_graph_unchanged(ggml_backend_hrx_context::graph_cache & g, const ggml_cgraph * cgraph) {
-    if (cgraph->uid != 0 && cgraph->uid == g.uid && (int) g.props.size() == cgraph->n_nodes) {
+    if ((int) g.props.size() != cgraph->n_nodes) {
+        return false;
+    }
+    if (cgraph->uid != 0 && cgraph->uid == g.uid) {
         return true;
     }
-    g.uid     = cgraph->uid;
-    bool same = (int) g.props.size() == cgraph->n_nodes;
-    g.props.resize(cgraph->n_nodes);
     for (int i = 0; i < cgraph->n_nodes; i++) {
         const ggml_backend_hrx_context::node_props p = ggml_hrx_node_props(cgraph->nodes[i]);
-        if (!same || std::memcmp(&g.props[i], &p, sizeof(p)) != 0) {
-            g.props[i] = p;
-            same       = false;
+        if (std::memcmp(&g.props[i], &p, sizeof(p)) != 0) {
+            return false;
         }
     }
-    return same;
+    g.uid = cgraph->uid;
+    return true;
+}
+
+static void ggml_hrx_graph_remember(ggml_backend_hrx_context::graph_cache & g, const ggml_cgraph * cgraph) {
+    g.uid = cgraph->uid;
+    g.props.resize(cgraph->n_nodes);
+    for (int i = 0; i < cgraph->n_nodes; i++) {
+        g.props[i] = ggml_hrx_node_props(cgraph->nodes[i]);
+    }
 }
 
 // Records the graph into g.exec. The caller launches it.
@@ -1280,6 +1297,7 @@ static enum ggml_status ggml_backend_hrx_graph_compute(ggml_backend_t backend, g
     }
 
     bool              replay    = false;
+    ggml_backend_hrx_context::graph_cache * changed = nullptr;
     if (ctx->device->npu && ctx->weight_version != ctx->device->weight_version.load()) {
         for (auto & entry : ctx->graphs) {
             entry.second.exec_valid = false;
@@ -1326,6 +1344,8 @@ static enum ggml_status ggml_backend_hrx_graph_compute(ggml_backend_t backend, g
             }
         } else {
             g.exec_valid = false;
+            g.uid        = 0;
+            changed      = &g;
         }
     }
 
@@ -1339,8 +1359,18 @@ static enum ggml_status ggml_backend_hrx_graph_compute(ggml_backend_t backend, g
     if (!GGML_HRX_CHECK(hrx_stream_flush(ctx->stream)) || !GGML_HRX_CHECK(hrx_stream_get_timeline_position(ctx->stream, &point))) {
         return GGML_STATUS_FAILED;
     }
-    std::lock_guard<std::mutex> lock(ctx->device->buffer_mutex);
-    ctx->device->graph_points[ctx->stream] = point;
+    {
+        std::lock_guard<std::mutex> lock(ctx->device->buffer_mutex);
+        ctx->device->graph_points[ctx->stream] = point;
+    }
+    // The GPU runs the graph while the host does the work for the next run.
+    if (changed != nullptr) {
+        ggml_hrx_graph_remember(*changed, cgraph);
+        if (ctx->record_ahead && ctx->device->npu == nullptr) {
+            ctx->n_recorded += 1;
+            ctx->graphs_failed = !ggml_hrx_graph_record(ctx, *changed, cgraph);
+        }
+    }
     return GGML_STATUS_SUCCESS;
 }
 
@@ -1948,7 +1978,17 @@ static bool ggml_hrx_wait_backend(ggml_backend_t dst, ggml_backend_t src) {
            GGML_HRX_CHECK(hrx_stream_wait_on(cd->stream, point));
 }
 
+// The next graphs run again with the same nodes: record them at the first run, not at the second.
+static void ggml_hrx_set_record_ahead(ggml_backend_t backend, bool enable) {
+    if (ggml_backend_is_hrx(backend)) {
+        ((ggml_backend_hrx_context *) backend->context)->record_ahead = enable;
+    }
+}
+
 static void * ggml_backend_hrx_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+    if (strcmp(name, "ggml_backend_hrx_set_record_ahead") == 0) {
+        return reinterpret_cast<void *>(ggml_hrx_set_record_ahead);
+    }
     if (strcmp(name, "ggml_backend_hrx_reserve_readback") == 0) {
         return reinterpret_cast<void *>(ggml_hrx_reserve_readback);
     }

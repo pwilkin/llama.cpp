@@ -1,4 +1,6 @@
 config.decl @ggml.hc.read_bf : %value: index where [range(%value, 0, 1)]
+// The residual has the 64-token tiles of ggml_hc_combine_pair.
+config.decl @ggml.hc.y_tiled : %value: index where [range(%value, 0, 1)]
 target.decl @ggml_wave32
 func.decl @ggml_hrx_mmbf_x8(%input: buffer, %x_span: index, %col_base: index, %k: index) -> (vector<8xf32>)
 template.decl @ggml.mma.k64_4x2(%x_stage: buffer, %w_stage: buffer, %col0: index, %row0: index, %acc00: vector<8xf32>, %acc01: vector<8xf32>, %acc10: vector<8xf32>, %acc11: vector<8xf32>, %acc20: vector<8xf32>, %acc21: vector<8xf32>, %acc30: vector<8xf32>, %acc31: vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>)
@@ -10,6 +12,8 @@ func.decl @ggml_hrx_hc_sigmoid4(%v: vector<4xf32>) -> (vector<4xf32>)
 func.decl @ggml_hrx_mmq8_block_at(%weight: buffer, %w_span: index, %block_base: index) -> (i16, vector<8xi16>, vector<8xi16>)
 template.decl @ggml.q8_0.decode32_f16(%d_bits: i16, %q0: vector<8xi16>, %q1: vector<8xi16>) -> (vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>)
 
+// 0: only the F16 copy is read, the F32 rows are not written
+config.decl @ggml.dsv4_hc.write_pre : %v: index where [range(%v, 0, 1)]
 config.decl @ggml.dsv4_hc.stage_mix : %v: index where [range(%v, 0, 2)]
 config.decl @ggml.dsv4_hc.q8_input_f16 : %v: index where [range(%v, 0, 1)]
 config.decl @ggml.dsv4_hc.q8_tail : %v: index where [range(%v, 0, 1)]
@@ -178,6 +182,37 @@ func.def inline @ggml_hrx_hc_gate_panel(%stage: buffer, %sr0: index, %sr1: index
   func.return
 }
 
+// Four values of a stream of the residual, from its row or from its tile.
+func.def inline @ggml_hrx_hc_mix_load(%buf: buffer, %span: index, %off: index, %token: index, %n_cols: index, %stream: index, %embd: index) -> (vector<4xf32>) {
+  %c0 = index.constant 0 : index
+  %config = config.get @ggml.hc.y_tiled : index
+  %tiled = index.cmp ne, %config, %c0 : index
+  %r = scf.if %tiled -> (vector<4xf32>) {
+    %zero = index.constant 0 : offset
+    %c32 = index.constant 32 : index
+    %c63 = index.constant 63 : index
+    %c64 = index.constant 64 : index
+    %up = index.add %n_cols, %c63 : index
+    %tiles = index.div %up, %c64 : index
+    %tile0 = index.div %token, %c64 : index
+    %tile = index.assume %tile0 [range(%tile0, 0, 511), lt(%tile0, %tiles)] : index
+    %local = index.rem %token, %c64 : index
+    %block0 = index.div %embd, %c32 : index
+    %block1 = index.madd %stream, %c64, %block0 : index
+    %block = index.assume %block1 [range(%block1, 0, 255)] : index
+    %part0 = index.rem %embd, %c32 : index
+    %part = index.assume %part0 [range(%part0, 0, 28), multiple_of(%part0, 4)] : index
+    %v = buffer.view %buf[%zero] : buffer -> view<[%tiles]x260x64x32xbf16>
+    %h = vector.load %v[%tile, %block, %local, %part] : view<[%tiles]x260x64x32xbf16> -> vector<4xbf16>
+    %x = vector.extf %h : vector<4xbf16> to vector<4xf32>
+    scf.yield %x : vector<4xf32>
+  } else {
+    %x = func.call @hc_stream_load(%buf, %span, %off, %c0) : (buffer, index, index, index) -> (vector<4xf32>)
+    scf.yield %x : vector<4xf32>
+  }
+  func.return %r : vector<4xf32>
+}
+
 func.def inline @ggml_hrx_hc_mix_panel(%w_stage: buffer, %x_stage: buffer, %xp: buffer, %dst: buffer, %xs1: index, %xs2: index, %x_span: index, %ds1: index, %d_span: index, %embd0: index, %token0: index, %n_cols: index, %scale: f32, %inv_rms: buffer, %gamma: buffer, %mixed: buffer) {
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -220,10 +255,10 @@ func.def inline @ggml_hrx_hc_mix_panel(%w_stage: buffer, %x_stage: buffer, %xp: 
       %o1 = index.madd %c1, %xs1, %o0 : index
       %o2 = index.madd %c2, %xs1, %o0 : index
       %o3 = index.madd %c3, %xs1, %o0 : index
-      %x0 = func.call @hc_stream_load(%xp, %x_span, %o0, %c0) : (buffer, index, index, index) -> (vector<4xf32>)
-      %x1 = func.call @hc_stream_load(%xp, %x_span, %o1, %c0) : (buffer, index, index, index) -> (vector<4xf32>)
-      %x2 = func.call @hc_stream_load(%xp, %x_span, %o2, %c0) : (buffer, index, index, index) -> (vector<4xf32>)
-      %x3 = func.call @hc_stream_load(%xp, %x_span, %o3, %c0) : (buffer, index, index, index) -> (vector<4xf32>)
+      %x0 = func.call @ggml_hrx_hc_mix_load(%xp, %x_span, %o0, %token, %n_cols, %c0, %embd) : (buffer, index, index, index, index, index, index) -> (vector<4xf32>)
+      %x1 = func.call @ggml_hrx_hc_mix_load(%xp, %x_span, %o1, %token, %n_cols, %c1, %embd) : (buffer, index, index, index, index, index, index) -> (vector<4xf32>)
+      %x2 = func.call @ggml_hrx_hc_mix_load(%xp, %x_span, %o2, %token, %n_cols, %c2, %embd) : (buffer, index, index, index, index, index, index) -> (vector<4xf32>)
+      %x3 = func.call @ggml_hrx_hc_mix_load(%xp, %x_span, %o3, %token, %n_cols, %c3, %embd) : (buffer, index, index, index, index, index, index) -> (vector<4xf32>)
       %t = index.assume %token [lt(%token, %n_cols)] : index
       %iv = buffer.view %inv_rms[%zero] : buffer -> view<[%n_cols]x4xf32>
       %gv = buffer.view %gamma[%zero] : buffer -> view<4x2048xf32>
@@ -254,7 +289,11 @@ func.def inline @ggml_hrx_hc_mix_panel(%w_stage: buffer, %x_stage: buffer, %xp: 
       %a3 = vector.fmaf %nx3, %s3, %a2 : vector<4xf32>
       %y = vector.mulf %a3, %scale4 : vector<4xf32>
       %off = index.madd %token, %ds1, %embd : index
-      func.call @ggml_hrx_hc_store4(%dst, %d_span, %off, %y, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+      %pre = config.get @ggml.dsv4_hc.write_pre : index
+      %write_pre = index.cmp ne, %pre, %c0 : index
+      scf.if %write_pre {
+        func.call @ggml_hrx_hc_store4(%dst, %d_span, %off, %y, %c0) : (buffer, index, index, vector<4xf32>, index) -> ()
+      }
       %stage = config.get @ggml.dsv4_hc.stage_mix : index
       %write = index.cmp ne, %stage, %c0 : index
       scf.if %write {

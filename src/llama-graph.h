@@ -1003,6 +1003,7 @@ struct llm_graph_params {
             cparams.embeddings_nextn_masked == other.cparams.embeddings_nextn_masked &&
             cparams.causal_attn             == other.cparams.causal_attn             &&
             cparams.head_screen             == other.cparams.head_screen             &&
+            cparams.rs_snapshot             == other.cparams.rs_snapshot             &&
             cparams.mtp_draft_vocab         == other.cparams.mtp_draft_vocab         &&
             mtp_draft == other.mtp_draft &&
             layer_inp_dev == other.layer_inp_dev &&

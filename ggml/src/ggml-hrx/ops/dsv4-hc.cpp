@@ -873,6 +873,97 @@ static bool ggml_hrx_hc_deferred_find(const ggml_cgraph * g, int i, ggml_hrx_hc_
     return true;
 }
 
+// The combine (POST) and the products that read its norm as one kernel, which reads and writes the four streams once.
+struct ggml_hrx_hc_join_match {
+    const ggml_tensor * block = nullptr; // product that makes the block output, or nullptr for a MoE layer
+    ggml_hrx_hc_shared  shared;
+    ggml_hrx_hc_gate    gate;
+};
+
+static const ggml_tensor * ggml_hrx_hc_join_source(const ggml_cgraph * g, const ggml_tensor * t) {
+    while (t->op == GGML_OP_RESHAPE && ggml_hrx_only_used_by(g, t, 1)) {
+        t = t->src[0];
+    }
+    return t->op == GGML_OP_MUL_MAT && ggml_hrx_only_used_by(g, t, 1) && ggml_is_contiguous(t) ? t : nullptr;
+}
+
+static bool ggml_hrx_hc_join_find(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, const ggml_hrx_hc_deferred_match & m, ggml_hrx_hc_join_match & join) {
+    const int64_t nt = m.post->ne[2];
+    std::vector<int> chain;
+    ggml_hrx_hc_match_gate(g, i, m.post, join.gate, &chain);
+    if (!join.gate.gated || !ggml_hrx_hc_deferred_shape(join.gate.raw, GGML_TYPE_F32, 4, nt)) {
+        return false;
+    }
+    if (ggml_hrx_hc_shared_match(g, i, m.post, chain, join.shared)) {
+        if (!ggml_hrx_moe_deferred(ctx, i) || !ggml_is_contiguous(join.shared.shared) || !ggml_is_contiguous(join.shared.gate)) {
+            return false;
+        }
+    } else {
+        join.block = ggml_hrx_hc_join_source(g, m.post->src[0]);
+        if (!join.block) {
+            return false;
+        }
+    }
+    // A workgroup reads the post weights of its tokens before it writes the next ones to the same place.
+    return (!ggml_hrx_overlap(join.gate.raw, m.inject) || join.gate.raw->data == m.inject->data) && !ggml_hrx_overlap(join.gate.raw, m.post) &&
+           !ggml_hrx_overlap(m.post->src[1], m.inject);
+}
+
+const ggml_tensor * ggml_hrx_hc_join_input(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, bool & shared) {
+    // The residual has to come from the step before and go to the next one.
+    constexpr int both = GGML_HRX_HC_READ_BF16 | GGML_HRX_HC_WRITE_BF16;
+    ggml_hrx_hc_deferred_match m{};
+    ggml_hrx_hc_join_match join;
+    if ((ggml_hrx_hc_streams(ctx, i) & both) != both || !ggml_hrx_hc_deferred_find(g, i, m) || !ggml_hrx_hc_join_find(ctx, g, i, m, join)) {
+        return nullptr;
+    }
+    shared = !join.block;
+    return shared ? ggml_hrx_hc_join_source(g, join.shared.shared) : join.block;
+}
+
+const ggml_tensor * ggml_hrx_hc_tiles(ggml_backend_hrx_context * ctx, int64_t tokens) {
+    // The products write whole workgroups of up to 256 tokens.
+    return ctx->hc_block.get(ctx, (tokens + 255) / 256 * 256 * 66 * 32 * sizeof(ggml_fp16_t));
+}
+
+static ggml_hrx_kernel * ggml_hrx_hc_join_kernel(ggml_backend_hrx_context * ctx, const ggml_hrx_kernel_desc & pair, int flags, bool sum) {
+    ggml_hrx_kernel_desc desc = pair;
+    desc.symbol = sum ? "ggml_hc_moe_sum" : "ggml_hc_combine_pair";
+    if (sum) {
+        desc.config.push_back({ "ggml.hc.shared_tiled", flags & GGML_HRX_HC_SHARED_TILED ? "1" : "0" });
+    } else {
+        desc.config.push_back({ "ggml.hc.res_tiled", flags & GGML_HRX_HC_RES_TILED ? "1" : "0" });
+        desc.config.push_back({ "ggml.hc.y_tiled", flags & GGML_HRX_HC_Y_TILED ? "1" : "0" });
+    }
+    return ggml_hrx_get_kernel(ctx->device, desc);
+}
+
+static bool ggml_hrx_hc_join_run(ggml_backend_hrx_context * ctx, const ggml_hrx_hc_deferred_match & m, const ggml_hrx_hc_join_match & join,
+                                 const ggml_hrx_kernel_desc & pair, int flags, const ggml_tensor * inv, const ggml_tensor * stage) {
+    const int64_t nt = m.post->ne[2];
+    const ggml_tensor * block = ggml_hrx_hc_tiles(ctx, nt);
+    if (!block) {
+        return false;
+    }
+    if (!join.block) {
+        GGML_ASSERT(ctx->moe_rows >= 0);
+        const bool tiled = flags & GGML_HRX_HC_SHARED_TILED;
+        const std::vector<const ggml_tensor *> writes = { block };
+        ctx->dispatch_writes = &writes;
+        if (!ggml_hrx_dispatch(ctx, ggml_hrx_hc_join_kernel(ctx, pair, flags, true), { nt }, { nt, ctx->moe_rows, ctx->moe_pitch },
+                               { ggml_hrx_scratch(ctx, 0), tiled ? join.shared.gate : join.shared.shared, join.shared.gate, block })) {
+            return false;
+        }
+        ctx->moe_rows = -1;
+    }
+    const std::vector<const ggml_tensor *> writes = { m.post, stage, m.inject, inv };
+    ctx->dispatch_writes = &writes;
+    return ggml_hrx_dispatch(ctx, ggml_hrx_hc_join_kernel(ctx, pair, flags, false), { nt },
+        { nt, ggml_hrx_hc_bits(ggml_get_op_params_f32(m.scale, 0)), ggml_hrx_hc_bits(join.gate.gi), ggml_hrx_hc_bits(join.gate.go),
+          ggml_hrx_hc_bits(ggml_get_op_params_f32(m.norm, 0)) },
+        { m.down->src[0], m.inject->src[0], m.gamma, block, m.post->src[1], join.gate.raw, m.post, stage, m.inject, inv });
+}
+
 int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed) {
     const ggml_tensor * post = g->nodes[i];
     const int64_t nt = post->ne[2];
@@ -931,6 +1022,11 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
         cast = nullptr;
     }
     const int last = cast ? next : m.last;
+    // An attention layer reads its input as F16 rows: write them here, not with a second pass over the input.
+    const ggml_tensor * proj = !cast && !absorbed && ggml_hrx_proj_wanted(ctx, m.pre) ?
+        ctx->proj_stage.get(ctx, nt * GGML_HRX_QSA_PROJ_PITCH * sizeof(ggml_fp16_t)) : nullptr;
+    const ggml_tensor * mixed = proj ? proj : cast;
+    const bool f16_only = mixed && ggml_hrx_f16_only(ctx, m.pre);
     const bool ragged = nt % 128 != 0;
     ggml_hrx_kernel_desc pair;
     pair.file = "matmul/q8_hc_pair_deferred.loom";
@@ -946,7 +1042,8 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
                "matmul/lib/mm_core.loom", "matmul/lib/mm_wmma.loom", "matmul/mul_mat_wmma_q8_0.loom",
                "matmul/mul_mat_wmma_bf16.loom", "fused/dsv4_hc.loom"};
     up.config = {{"ggml.dsv4_hc.q8_input_f16", "1"},
-                 {"ggml.dsv4_hc.stage_mix", !cast ? "0" : padded ? "2" : "1"},
+                 {"ggml.dsv4_hc.stage_mix", !mixed ? "0" : proj || padded ? "2" : "1"},
+                 {"ggml.dsv4_hc.write_pre", f16_only ? "0" : "1"},
                  {"ggml.dsv4_hc.q8_tail", ragged ? "1" : "0"}};
     const int stream = ggml_hrx_hc_streams(ctx, i);
     const bool packed = stream & GGML_HRX_HC_WRITE_BF16;
@@ -954,6 +1051,8 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
     pair.config.push_back({"ggml.hc.stride", std::to_string(stride)});
     pair.config.push_back({"ggml.hc.read_bf", packed ? "1" : "0"});
     up.config.push_back({"ggml.hc.read_bf", packed ? "1" : "0"});
+    const int flags = ggml_hrx_hc_join(ctx, i);
+    up.config.push_back({"ggml.hc.y_tiled", flags & GGML_HRX_HC_Y_TILED ? "1" : "0"});
     auto * kp = ggml_hrx_get_kernel(ctx->device, pair);
     auto * ku = ggml_hrx_get_kernel(ctx->device, up);
     if (!kp || !ku) {
@@ -974,45 +1073,54 @@ int ggml_hrx_fuse_dsv4_hc_deferred(ggml_backend_hrx_context * ctx, const ggml_cg
             return -1;
         }
     }
+    ggml_hrx_hc_join_match join;
+    if (flags && (expert || !ggml_hrx_hc_join_find(ctx, g, i, m, join) || !ggml_hrx_hc_join_kernel(ctx, pair, flags, false) ||
+                  (!join.block && !ggml_hrx_hc_join_kernel(ctx, pair, flags, true)))) {
+        return -1;
+    }
     if (absorbed) {
         absorbed->insert(absorbed->end(), back.begin(), back.end());
         return last;
     }
-    const size_t inv_bytes = nt * 4 * sizeof(float);
-    const size_t stage_offset = (inv_bytes + 63) & ~size_t(63);
     const size_t stage_bytes = ggml_nelements(m.silu) * sizeof(ggml_fp16_t);
-    const auto * scratch = ggml_hrx_scratch(ctx, stage_offset + stage_bytes);
-    if (!scratch) {
+    const auto * scratch = ggml_hrx_scratch(ctx, stage_bytes);
+    const auto * inv = ctx->hc_inv.get(ctx, nt * 4 * sizeof(float));
+    if (!scratch || !inv) {
         return -1;
     }
-    const auto slice = [&](size_t offset, size_t size) {
-        auto t = *scratch;
-        t.data = (char *) scratch->data + offset;
-        t.ne[0] = size;
-        t.nb[1] = t.nb[2] = t.nb[3] = size;
-        return t;
-    };
-    const auto inv = slice(0, inv_bytes);
-    const auto stage = slice(stage_offset, stage_bytes);
-    if (ggml_hrx_fuse_dsv4_hc_post_norm_impl(ctx, g, i, nullptr, expert, true, &inv) < i) {
-        return -1;
+    auto stage = *scratch;
+    stage.ne[0] = stage_bytes;
+    stage.nb[1] = stage.nb[2] = stage.nb[3] = stage_bytes;
+    bool ok;
+    if (flags) {
+        GGML_ASSERT(ctx->hc_inv_src == post->src[1] && (join.block ? ctx->hc_block_src == join.block :
+                    !(flags & GGML_HRX_HC_SHARED_TILED) || ctx->hc_block_src == ggml_hrx_hc_join_source(g, join.shared.shared)));
+        ok = ggml_hrx_hc_join_run(ctx, m, join, pair, flags, inv, &stage);
+    } else {
+        if (ggml_hrx_fuse_dsv4_hc_post_norm_impl(ctx, g, i, nullptr, expert, true, inv) < i) {
+            return -1;
+        }
+        const std::vector<const ggml_tensor *> pair_writes = {&stage, m.inject};
+        ctx->cur_node = m.down;
+        ctx->dispatch_writes = &pair_writes;
+        ok = ggml_hrx_dispatch(ctx, kp, {256, nt, 1},
+            {nt, ggml_hrx_hc_bits(ggml_get_op_params_f32(m.scale, 0))}, {wd, wi, post, &stage, m.inject, inv, m.gamma});
     }
-    const std::vector<const ggml_tensor *> pair_writes = {&stage, m.inject};
-    ctx->cur_node = m.down;
-    ctx->dispatch_writes = &pair_writes;
-    bool ok = ggml_hrx_dispatch(ctx, kp, {256, nt, 1},
-        {nt, ggml_hrx_hc_bits(ggml_get_op_params_f32(m.scale, 0))}, {wd, wi, post, &stage, m.inject, &inv, m.gamma});
+    ctx->hc_inv_src = post;
     ctx->dispatch_writes = nullptr;
     ctx->cur_node = m.pre;
-    const std::vector<const ggml_tensor *> up_writes = {m.pre, cast};
-    ctx->dispatch_writes = cast ? &up_writes : nullptr;
+    const ggml_tensor * out = f16_only ? mixed : m.pre;
+    const std::vector<const ggml_tensor *> up_writes = {out, mixed};
+    ctx->dispatch_writes = mixed ? &up_writes : nullptr;
     ok = ok && ggml_hrx_dispatch(ctx, ku, {2048, nt},
         {256, 8192, nt, int64_t(ggml_nbytes(wu) / 2), ggml_hrx_hc_span(m.silu), int64_t(wu->nb[1] / 2),
          256, ggml_hrx_hc_bits(ggml_get_op_params_f32(m.pre, 0)), 2048, stride, stride * nt,
          2048, ggml_hrx_hc_span(m.pre)},
-        {wu, &stage, post, m.pre, &inv, m.gamma, cast ? cast : m.pre});
+        {wu, &stage, post, out, inv, m.gamma, mixed ? mixed : out});
     ctx->dispatch_writes = nullptr;
-    ctx->dispatch_writes = nullptr;
+    if (proj) {
+        ctx->proj_stage_src = m.pre;
+    }
     ctx->cur_node = post;
     if (!ok) {
         GGML_ABORT("%s: failed at nodes %d..%d", __func__, i, m.last);

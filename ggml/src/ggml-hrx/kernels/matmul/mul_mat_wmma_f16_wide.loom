@@ -29,22 +29,35 @@ func.def inline @ggml_hrx_mmf16_w8(%weight: buffer, %w_span: index, %index: inde
   func.return %values : vector<8xf16>
 }
 
-// 8 activations from k. The index is clamped into the span.
-func.def inline @ggml_hrx_mmf16_x8(%input: buffer, %x_span: index, %col_base: index, %k: index) -> (vector<8xf32>) {
-  %c7 = index.constant 7 : index
-  %c8 = index.constant 8 : index
-  %c0_offset = index.constant 0 : offset
-  %x_span8 = index.assume %x_span [range(%x_span, 8, 2147483647)] : index
-  %span_last = index.sub %x_span8, %c8 : index
-  %limit0 = index.sub %x_span8, %c7 : index
-  %index0 = index.add %col_base, %k : index
-  %index1 = index.assume %index0 [range(%index0, 0, 2147483646)] : index
-  %index2 = index.min %index1, %span_last : index
-  %clamped, %limit = index.assume %index2, %limit0 [lt(%index2, %limit0)] : index, index
-  %extent = index.add %limit, %c7 : index
-  %input_view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xf32>
-  %values = vector.load %input_view[%clamped] : view<[%extent]xf32> -> vector<8xf32>
-  func.return %values : vector<8xf32>
+// 1: the input holds F16 values
+config.decl @ggml.mul_mat.x_f16 : %value: index where [range(%value, 0, 1)]
+
+// 8 activations from k as f16. The index is clamped into the span.
+func.def inline @ggml_hrx_mmf16_x8(%input: buffer, %x_span: index, %col_base: index, %k: index) -> (vector<8xf16>) {
+  %index = index.add %col_base, %k : index
+  %c0 = index.constant 0 : index
+  %x_f16 = config.get @ggml.mul_mat.x_f16 : index
+  %half = index.cmp ne, %x_f16, %c0 : index
+  %values = scf.if %half -> (vector<8xf16>) {
+    %h = func.call @ggml_hrx_mmf16_w8(%input, %x_span, %index) : (buffer, index, index) -> (vector<8xf16>)
+    scf.yield %h : vector<8xf16>
+  } else {
+    %c7 = index.constant 7 : index
+    %c8 = index.constant 8 : index
+    %c0_offset = index.constant 0 : offset
+    %x_span8 = index.assume %x_span [range(%x_span, 8, 2147483647)] : index
+    %span_last = index.sub %x_span8, %c8 : index
+    %limit0 = index.sub %x_span8, %c7 : index
+    %index1 = index.assume %index [range(%index, 0, 2147483646)] : index
+    %index2 = index.min %index1, %span_last : index
+    %clamped, %limit = index.assume %index2, %limit0 [lt(%index2, %limit0)] : index, index
+    %extent = index.add %limit, %c7 : index
+    %input_view = buffer.view %input[%c0_offset] : buffer -> view<[%extent]xf32>
+    %f = vector.load %input_view[%clamped] : view<[%extent]xf32> -> vector<8xf32>
+    %h = vector.fptrunc %f : vector<8xf32> to vector<8xf16>
+    scf.yield %h : vector<8xf16>
+  }
+  func.return %values : vector<8xf16>
 }
 
 kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_f16_wide") @ggml_mul_mat_wmma_f16_wide(%n_rows: index, %n_cols: index, %n_batch: index) {
@@ -180,14 +193,10 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_f16_wide") @ggml_mul_m
   %wr1 = func.call @ggml_hrx_mmf16_w8(%weight_noalias, %w_span, %wi1) : (buffer, index, index) -> (vector<8xf16>)
   %wr2 = func.call @ggml_hrx_mmf16_w8(%weight_noalias, %w_span, %wi2) : (buffer, index, index) -> (vector<8xf16>)
   %wr3 = func.call @ggml_hrx_mmf16_w8(%weight_noalias, %w_span, %wi3) : (buffer, index, index) -> (vector<8xf16>)
-  %xr0 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k0) : (buffer, index, index, index) -> (vector<8xf32>)
-  %xr1 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k1) : (buffer, index, index, index) -> (vector<8xf32>)
-  %xr2 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k2) : (buffer, index, index, index) -> (vector<8xf32>)
-  %xr3 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k3) : (buffer, index, index, index) -> (vector<8xf32>)
-  %xh0_first = vector.fptrunc %xr0 : vector<8xf32> to vector<8xf16>
-  %xh1_first = vector.fptrunc %xr1 : vector<8xf32> to vector<8xf16>
-  %xh2_first = vector.fptrunc %xr2 : vector<8xf32> to vector<8xf16>
-  %xh3_first = vector.fptrunc %xr3 : vector<8xf32> to vector<8xf16>
+  %xh0_first = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k0) : (buffer, index, index, index) -> (vector<8xf16>)
+  %xh1_first = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k1) : (buffer, index, index, index) -> (vector<8xf16>)
+  %xh2_first = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k2) : (buffer, index, index, index) -> (vector<8xf16>)
+  %xh3_first = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k3) : (buffer, index, index, index) -> (vector<8xf16>)
   %acc00, %acc01, %acc10, %acc11, %acc20, %acc21, %acc30, %acc31, %wh0_last, %wh1_last, %wh2_last, %wh3_last, %xh0_last, %xh1_last, %xh2_last, %xh3_last = scf.for %k0 = [%c0 to %k_size step %c64](%a00 = %init : vector<8xf32>, %a01 = %init : vector<8xf32>, %a10 = %init : vector<8xf32>, %a11 = %init : vector<8xf32>, %a20 = %init : vector<8xf32>, %a21 = %init : vector<8xf32>, %a30 = %init : vector<8xf32>, %a31 = %init : vector<8xf32>, %wh0 = %wr0 : vector<8xf16>, %wh1 = %wr1 : vector<8xf16>, %wh2 = %wr2 : vector<8xf16>, %wh3 = %wr3 : vector<8xf16>, %xh0 = %xh0_first : vector<8xf16>, %xh1 = %xh1_first : vector<8xf16>, %xh2 = %xh2_first : vector<8xf16>, %xh3 = %xh3_first : vector<8xf16>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>) {
     vector.store %wh0, %w_view[%w_local, %w_k0] : vector<8xf16>, view<128x72xf16>
     vector.store %wh1, %w_view[%w_local, %w_k1] : vector<8xf16>, view<128x72xf16>
@@ -213,17 +222,13 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_f16_wide") @ggml_mul_m
     %wrn1 = func.call @ggml_hrx_mmf16_w8(%weight_noalias, %w_span, %wni1) : (buffer, index, index) -> (vector<8xf16>)
     %wrn2 = func.call @ggml_hrx_mmf16_w8(%weight_noalias, %w_span, %wni2) : (buffer, index, index) -> (vector<8xf16>)
     %wrn3 = func.call @ggml_hrx_mmf16_w8(%weight_noalias, %w_span, %wni3) : (buffer, index, index) -> (vector<8xf16>)
-    %xrn0 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next0) : (buffer, index, index, index) -> (vector<8xf32>)
-    %xrn1 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next1) : (buffer, index, index, index) -> (vector<8xf32>)
-    %xrn2 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next2) : (buffer, index, index, index) -> (vector<8xf32>)
-    %xrn3 = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next3) : (buffer, index, index, index) -> (vector<8xf32>)
+    %xh0n = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next0) : (buffer, index, index, index) -> (vector<8xf16>)
+    %xh1n = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next1) : (buffer, index, index, index) -> (vector<8xf16>)
+    %xh2n = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next2) : (buffer, index, index, index) -> (vector<8xf16>)
+    %xh3n = func.call @ggml_hrx_mmf16_x8(%input_noalias, %x_span, %x_base, %x_k_next3) : (buffer, index, index, index) -> (vector<8xf16>)
     scf.schedule.fence
     %n00, %n01, %n10, %n11, %n20, %n21, %n30, %n31 = template.apply<@ggml.mma.k64_4x2>(%x_stage, %w_stage, %sub_col0, %sub_row0, %a00, %a01, %a10, %a11, %a20, %a21, %a30, %a31) : (buffer, buffer, index, index, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>) -> (vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>)
     scf.schedule.fence
-    %xh0n = vector.fptrunc %xrn0 : vector<8xf32> to vector<8xf16>
-    %xh1n = vector.fptrunc %xrn1 : vector<8xf32> to vector<8xf16>
-    %xh2n = vector.fptrunc %xrn2 : vector<8xf32> to vector<8xf16>
-    %xh3n = vector.fptrunc %xrn3 : vector<8xf32> to vector<8xf16>
     // The next K step overwrites the stages.
     kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
     scf.yield %n00, %n01, %n10, %n11, %n20, %n21, %n30, %n31, %wrn0, %wrn1, %wrn2, %wrn3, %xh0n, %xh1n, %xh2n, %xh3n : vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>

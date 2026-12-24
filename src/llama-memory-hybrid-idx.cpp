@@ -179,15 +179,40 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
     }
 }
 
+bool llama_memory_hybrid_idx::qsa_hrx_wide(uint32_t n_ubatch) const {
+    return qsa_hrx_cache && n_ubatch >= 8192 && n_ubatch <= 16384 && get_mem_recr()->n_rs_seq < 4095;
+}
+
+bool llama_memory_hybrid_idx::qsa_hrx_aligned(llama_seq_id seq_id, llama_pos pos, uint32_t n_tokens) const {
+    if (n_tokens <= 4096 || !qsa_hrx_prefill_start(pos)) {
+        return false;
+    }
+    const auto & cells = get_mem_attn()->get_cells(seq_id);
+    return cells.get_used() == uint32_t(pos) && cells.seq_is_linear(seq_id);
+}
+
+uint32_t llama_memory_hybrid_idx::last_ubatch(llama_seq_id seq_id, llama_pos pos, uint32_t n_tokens, uint32_t n_ubatch) const {
+    const uint32_t n_rs_seq = get_mem_recr()->n_rs_seq;
+    const uint32_t keep     = n_rs_seq > 0 ? n_rs_seq + 1 : 0;
+    const bool     wide     = qsa_hrx_wide(n_ubatch);
+    const bool     aligned  = wide && qsa_hrx_aligned(seq_id, pos, n_tokens);
+    uint32_t n_last = 0;
+    for (uint32_t n = n_tokens; n > 0; n -= n_last) {
+        n_last = std::min(n, wide ? qsa_hrx_prefill_limit(n_ubatch, n, keep, aligned) : n_ubatch);
+        if (n > n_last && n - n_last < keep) {
+            n_last = n - keep;
+        }
+    }
+    return n_last;
+}
+
 llama_memory_context_ptr llama_memory_hybrid_idx::init_batch(llama_batch_allocr & balloc, uint32_t n_ubatch, bool embd_all) {
     const auto & batch = balloc.get_batch();
-    const bool wide = qsa_hrx_cache && !embd_all && batch.token && n_ubatch >= 8192 && n_ubatch <= 16384 &&
-            get_mem_recr()->n_rs_seq < 4095;
+    const bool wide = qsa_hrx_wide(n_ubatch) && !embd_all && batch.token;
     bool aligned = false;
-    if (wide && batch.n_tokens > 4096 && batch.pos && qsa_hrx_prefill_start(batch.pos[0])) {
+    if (wide && batch.pos && qsa_hrx_aligned(batch.seq_id[0][0], batch.pos[0], batch.n_tokens)) {
         const auto seq = batch.seq_id[0][0];
-        const auto & cells = get_mem_attn()->get_cells(seq);
-        aligned = cells.get_used() == uint32_t(batch.pos[0]) && cells.seq_is_linear(seq);
+        aligned = true;
         for (int32_t i = 0; aligned && i < batch.n_tokens; ++i) {
             aligned = batch.n_seq_id[i] == 1 && batch.seq_id[i][0] == seq && batch.pos[i] == int64_t(batch.pos[0]) + i;
         }

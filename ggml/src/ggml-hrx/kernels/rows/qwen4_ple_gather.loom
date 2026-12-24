@@ -1,5 +1,5 @@
-// Qwen4 PLE gather of 64 IQ4_NL rows of 128 values from a table larger than 32-bit offsets reach. The table is bound as
-// six views t0..t5 of `chunk` rows each. rows (i32): global row indices. out (f32): [64][128].
+// Qwen4 PLE gather of n_rows IQ4_NL rows of 128 values from a table larger than 32-bit offsets reach. The table is bound as
+// six views t0..t5 of `chunk` rows each. rows (i32): global row indices. out (f32): [n_rows][128]. A workgroup does 64 rows.
 // The values are d * kvalues_iq4nl[q] in F32, as dequantize_row_iq4_nl computes them.
 target.decl @ggml_wave32
 
@@ -70,12 +70,14 @@ func.def inline @ggml_qpg_pick(%c: index, %t0: buffer, %t1: buffer, %t2: buffer,
   func.return %u5 : buffer
 }
 
-kernel.def target(@ggml_wave32) export("ggml_qwen4_ple_gather") @ggml_qwen4_ple_gather() {
+kernel.def target(@ggml_wave32) export("ggml_qwen4_ple_gather") @ggml_qwen4_ple_gather(%groups_in: index) {
+  %groups = index.assume %groups_in [range(%groups_in, 1, 16384)] : index
   %one = index.constant 1 : index
   %wg = index.constant 256 : index
-  kernel.launch.config workgroups(%one, %one, %one) workgroup_size(%wg, %one, %one) : index
-} launch(%chunk_in: index, %rows: buffer, %t0: buffer, %t1: buffer, %t2: buffer, %t3: buffer, %t4: buffer, %t5: buffer, %out: buffer) {
+  kernel.launch.config workgroups(%groups, %one, %one) workgroup_size(%wg, %one, %one) : index
+} launch(%chunk_in: index, %n_rows_in: index, %rows: buffer, %t0: buffer, %t1: buffer, %t2: buffer, %t3: buffer, %t4: buffer, %t5: buffer, %out: buffer) {
   %chunk = index.assume %chunk_in [range(%chunk_in, 1, 29826161)] : index
+  %n_rows = index.assume %n_rows_in [range(%n_rows_in, 1, 1048576)] : index
   %zero = index.constant 0 : offset
   %c0 = index.constant 0 : index
   %c1 = index.constant 1 : index
@@ -85,13 +87,21 @@ kernel.def target(@ggml_wave32) export("ggml_qwen4_ple_gather") @ggml_qwen4_ple_
   %c128 = index.constant 128 : index
   %b18 = index.constant 18 : offset
   %b72 = index.constant 72 : offset
+  %n_out = index.mul %n_rows, %c128 : index
+  %c64 = index.constant 64 : index
+  %group0 = kernel.workgroup.id<x> : index
+  %group = index.assume %group0 [range(%group0, 0, 16383)] : index
   %t0i = kernel.workitem.id<x> : index
   %t = index.assume %t0i [range(%t0i, 0, 255)] : index
-  %r = index.div %t, %c4 : index
+  %r_local = index.div %t, %c4 : index
   %b = index.rem %t, %c4 : index
-  %rows_v = buffer.view %rows[%zero] : buffer -> view<64xi32>
-  %out_v = buffer.view %out[%zero] : buffer -> view<8192xf32>
-  %g32 = view.load %rows_v[%r] : view<64xi32> -> i32
+  %r_all = index.madd %group, %c64, %r_local : index
+  %r_ok = index.cmp ult, %r_all, %n_rows : index
+  scf.if %r_ok {
+  %r = index.assume %r_all [range(%r_all, 0, 1048575)] : index
+  %rows_v = buffer.view %rows[%zero] : buffer -> view<[%n_rows]xi32>
+  %out_v = buffer.view %out[%zero] : buffer -> view<[%n_out]xf32>
+  %g32 = view.load %rows_v[%r] : view<[%n_rows]xi32> -> i32
   %g0 = index.cast %g32 : i32 to index
   %g = index.assume %g0 [range(%g0, 0, 178956969)] : index
   %ci = index.div %g, %chunk : index
@@ -141,14 +151,15 @@ kernel.def target(@ggml_wave32) export("ggml_qwen4_ple_gather") @ggml_qwen4_ple_
     %o1 = index.add %hi_base, %j : index
     %o2 = index.add %o0, %c1 : index
     %o3 = index.add %o1, %c1 : index
-    %a0 = index.assume %o0 [range(%o0, 0, 8191)] : index
-    %a1 = index.assume %o1 [range(%o1, 0, 8191)] : index
-    %a2 = index.assume %o2 [range(%o2, 0, 8191)] : index
-    %a3 = index.assume %o3 [range(%o3, 0, 8191)] : index
-    view.store %v0, %out_v[%a0] : f32, view<8192xf32>
-    view.store %v1, %out_v[%a1] : f32, view<8192xf32>
-    view.store %v2, %out_v[%a2] : f32, view<8192xf32>
-    view.store %v3, %out_v[%a3] : f32, view<8192xf32>
+    %a0 = index.assume %o0 [range(%o0, 0, 134217727)] : index
+    %a1 = index.assume %o1 [range(%o1, 0, 134217727)] : index
+    %a2 = index.assume %o2 [range(%o2, 0, 134217727)] : index
+    %a3 = index.assume %o3 [range(%o3, 0, 134217727)] : index
+    view.store %v0, %out_v[%a0] : f32, view<[%n_out]xf32>
+    view.store %v1, %out_v[%a1] : f32, view<[%n_out]xf32>
+    view.store %v2, %out_v[%a2] : f32, view<[%n_out]xf32>
+    view.store %v3, %out_v[%a3] : f32, view<[%n_out]xf32>
+  }
   }
   kernel.return
 }

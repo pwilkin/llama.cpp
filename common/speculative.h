@@ -87,7 +87,10 @@ common_speculative_draft_params & common_speculative_get_draft_params(common_spe
 void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, const llama_tokens & prompt);
 
 // process the batch and update the internal state of the speculative context
-bool common_speculative_process(common_speculative * spec, const common_batch & batch);
+// queued: the target only queued the batch (the end of a prompt), and process() queues its own work behind it. Needs
+// common_speculative_can_queue(), and common_speculative_begin() before the next target decode
+bool common_speculative_process(common_speculative * spec, const common_batch & batch, bool queued = false);
+bool common_speculative_can_queue(const common_speculative * spec);
 
 // generate drafts for the sequences specified with `common_speculative_get_draft_params`
 void common_speculative_draft(common_speculative * spec);
@@ -102,6 +105,10 @@ bool common_speculative_resolve(common_speculative * spec, llama_seq_id seq_id, 
 // (optional) get/set internal state
 bool common_speculative_get_state(common_speculative * spec, llama_seq_id seq_id, std::vector<uint8_t> & data);
 void common_speculative_set_state(common_speculative * spec, llama_seq_id seq_id, const std::vector<uint8_t> & data);
+
+// the state as of n_back tokens before the end of the last processed batch, until the next target decode
+bool common_speculative_can_get_state_back(const common_speculative * spec);
+bool common_speculative_get_state_back(common_speculative * spec, llama_seq_id seq_id, int32_t n_back, std::vector<uint8_t> & data);
 
 // print statistics about the speculative decoding
 void common_speculative_print_stats(const common_speculative * spec);

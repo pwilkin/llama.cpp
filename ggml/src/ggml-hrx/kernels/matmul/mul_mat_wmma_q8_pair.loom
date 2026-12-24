@@ -1,5 +1,7 @@
 target.decl @ggml_wave32
 
+config.decl @ggml.q8_pair.x_f16 : %v: index where [range(%v, 0, 1)]
+
 template.decl @ggml.mma.zero_acc() -> (vector<8xf32>)
 template.decl @ggml.q8_0.decode32_f16(%d_bits: i16, %q0: vector<8xi16>, %q1: vector<8xi16>) -> (vector<8xf16>, vector<8xf16>, vector<8xf16>, vector<8xf16>)
 func.decl @ggml_hrx_mmq8_block_at(%weight: buffer, %w_span: index, %block_base: index) -> (i16, vector<8xi16>, vector<8xi16>)
@@ -95,6 +97,10 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_q8_pair8") @ggml_mul_m
   %x_stage = buffer.alloca<workgroup> align(16) %stage_size : buffer
   %x_view = buffer.view %x_stage[%origin] : buffer -> view<8x2056xf16>
   %input = buffer.view %x[%origin] : buffer -> view<[%cols]x2048xf32>
+  // The F16 rows have a pitch of 2080 values.
+  %input_h = buffer.view %x[%origin] : buffer -> view<[%cols]x2080xf16>
+  %x_f16 = config.get @ggml.q8_pair.x_f16 : index
+  %is_f16 = index.cmp ne, %x_f16, %zero : index
   %last = index.sub %cols, %c1 : index
   %bank_b = index.cmp uge, %s, %c2 : index
   %half = index.rem %s, %c2 : index
@@ -113,8 +119,14 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_q8_pair8") @ggml_mul_m
     %ec0 = index.add %first_col, %er : index
     %ec1 = index.min %ec0, %last : index
     %ec = index.assume %ec1 [lt(%ec1, %cols)] : index
-    %v = vector.load %input[%ec, %ek] : view<[%cols]x2048xf32> -> vector<32xf32>
-    %vh = vector.fptrunc %v : vector<32xf32> to vector<32xf16>
+    %vh = scf.if %is_f16 -> (vector<32xf16>) {
+      %h = vector.load %input_h[%ec, %ek] : view<[%cols]x2080xf16> -> vector<32xf16>
+      scf.yield %h : vector<32xf16>
+    } else {
+      %v = vector.load %input[%ec, %ek] : view<[%cols]x2048xf32> -> vector<32xf32>
+      %n = vector.fptrunc %v : vector<32xf32> to vector<32xf16>
+      scf.yield %n : vector<32xf16>
+    }
     vector.store %vh, %x_view[%er, %ek] : vector<32xf16>, view<8x2056xf16>
   }
   kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)

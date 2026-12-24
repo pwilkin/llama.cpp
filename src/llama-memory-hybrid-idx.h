@@ -54,6 +54,9 @@ public:
             uint32_t n_ubatch,
             bool embd_all) override;
 
+    // tokens in the last ubatch that init_batch() makes of the next n_tokens tokens of seq_id
+    uint32_t last_ubatch(llama_seq_id seq_id, llama_pos pos, uint32_t n_tokens, uint32_t n_ubatch) const;
+
     llama_memory_context_ptr init_full() override;
 
     llama_memory_context_ptr init_update(llama_context * lctx, bool optimize) override;
@@ -148,6 +151,8 @@ private:
 
     bool incremental_qsa = false;
     bool qsa_hrx_cache = false;
+    bool qsa_hrx_wide(uint32_t n_ubatch) const;
+    bool qsa_hrx_aligned(llama_seq_id seq_id, llama_pos pos, uint32_t n_tokens) const;
     // the QSA layers run where a kernel reads the maskless block selection (HIP on RDNA3.5, Vulkan); otherwise the masked top-k
     bool selected_key_attn = false;
     bool qsa_recover_pending = false;

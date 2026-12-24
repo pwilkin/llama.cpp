@@ -128,6 +128,7 @@ bool ggml_hrx_mul_mat_vec_split_plan(const ggml_hrx_device_context * dev, const 
 // Same split dispatches, with F32 scale and SILU in the reduce writing dst.
 bool ggml_hrx_mul_mat_vec_split_silu(ggml_backend_hrx_context * ctx, const ggml_tensor * node, const ggml_tensor * dst,
                                      int64_t chunk, int64_t n_split, const int64_t ds[GGML_MAX_DIMS], int64_t scale_bits);
+int  ggml_hrx_fuse_mtp_input(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_mul_mat_hc_q8_pair(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 // RMS norm of heads of 256, its weight, the rotation of 64 values and, for K, the cache store.
 struct ggml_hrx_qsa_norm_rotate {
@@ -144,7 +145,7 @@ struct ggml_hrx_qsa_norm_rotate {
 };
 bool ggml_hrx_qsa_norm_rotate_match(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, ggml_hrx_qsa_norm_rotate & mt);
 bool ggml_hrx_qsa_proj_on(const ggml_backend_hrx_context * ctx);
-ggml_hrx_kernel * ggml_hrx_qsa_proj_out_kernel(ggml_backend_hrx_context * ctx);
+ggml_hrx_kernel * ggml_hrx_qsa_proj_out_kernel(ggml_backend_hrx_context * ctx, bool tiled = false);
 // A strip of the sparse attention that applies the output gate itself: its rows go to rows first.. of the shared stage.
 struct ggml_hrx_fa_gate {
     ggml_tensor gate  = {};
@@ -158,6 +159,18 @@ const ggml_tensor * ggml_hrx_attn_out_stage(ggml_backend_hrx_context * ctx, int6
 
 // The packed V of a layer stays valid between its attention strips: an attention node reuses it, a V append writes its rows into it.
 bool ggml_hrx_v_keep(const ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+// F16 rows of the attention input in ctx->proj_stage. The HC step that makes the input writes them when ggml_hrx_proj_wanted.
+static const int64_t GGML_HRX_QSA_PROJ_PITCH = 2048 + 32;
+const ggml_tensor * ggml_hrx_qsa_proj_whole(const ggml_tensor * x);
+bool ggml_hrx_proj_wanted(const ggml_backend_hrx_context * ctx, const ggml_tensor * input);
+// The HC step does not write the F32 rows of input, because each reader takes the F16 copy.
+bool ggml_hrx_f16_only(const ggml_backend_hrx_context * ctx, const ggml_tensor * input);
+// The F16 copy that the fusion at node i reads and not its F32 input, or nullptr.
+const ggml_tensor * ggml_hrx_router_copy(const ggml_cgraph * g, int i);
+const ggml_tensor * ggml_hrx_q8_pair32_copy(const ggml_cgraph * g, int i);
+const ggml_tensor * ggml_hrx_moe_glu_copy(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i);
+// The product mm, or the V append that starts with it, reads the rows in ctx->proj_stage.
+bool ggml_hrx_reads_proj_rows(ggml_backend_hrx_context * ctx, const ggml_tensor * mm, bool append);
 int  ggml_hrx_fuse_qsa_proj(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_qsa_norm_rotate(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
 int  ggml_hrx_fuse_qsa_v_append(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed);
@@ -224,11 +237,28 @@ typedef int (*ggml_hrx_fuse_fn)(ggml_backend_hrx_context * ctx, const ggml_cgrap
 
 // Matches the fusions of cgraph. Call it before ggml_hrx_autofuse_plan.
 void ggml_hrx_fuse_plan(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph);
+// The nodes of the planned graph can change after this.
+void ggml_hrx_fuse_plan_end(ggml_backend_hrx_context * ctx);
+// A node index after which nothing reads t or a view of t. It is the end of the graph if the graph is not the planned one.
+int ggml_hrx_last_ref(const ggml_backend_hrx_context * ctx, const ggml_cgraph * g, const ggml_tensor * t);
 // If a fusion starts at node i, runs it and returns its last node. name is the label for the op profiler.
 int  ggml_hrx_fuse(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, const char ** name);
 constexpr int GGML_HRX_HC_READ_BF16  = 1;
 constexpr int GGML_HRX_HC_WRITE_BF16 = 2;
 int ggml_hrx_hc_streams(const ggml_backend_hrx_context * ctx, int i);
+// The HC step at node i runs its combine and its down product as one kernel (ggml_hc_combine_pair). The other flags are the layouts.
+constexpr int GGML_HRX_HC_JOIN         = 1;
+constexpr int GGML_HRX_HC_RES_TILED    = 2;
+constexpr int GGML_HRX_HC_Y_TILED      = 4;
+constexpr int GGML_HRX_HC_SHARED_TILED = 8;
+int ggml_hrx_hc_join(const ggml_backend_hrx_context * ctx, int i);
+// The product of which that kernel reads the output (for a MoE layer the output of the shared expert), or nullptr if the step cannot join.
+const ggml_tensor * ggml_hrx_hc_join_input(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, bool & shared);
+// The product node writes its output as F16 tiles to ggml_hrx_hc_tiles and not as F32 rows.
+bool ggml_hrx_hc_tiles_wanted(const ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+const ggml_tensor * ggml_hrx_hc_tiles(ggml_backend_hrx_context * ctx, int64_t tokens);
+ggml_hrx_kernel * ggml_hrx_hc_tiles_kernel(ggml_backend_hrx_context * ctx, const ggml_tensor * node);
+ggml_tensor * ggml_hrx_f16_copy(const ggml_cgraph * g, int i, const ggml_tensor * input, bool allocated);
 int  ggml_hrx_fuse_router_gate(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, std::vector<int> * absorbed);
 bool ggml_hrx_moe_deferred(const ggml_backend_hrx_context * ctx, int i);
 const ggml_tensor * ggml_hrx_moe_glu_sum(ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i);

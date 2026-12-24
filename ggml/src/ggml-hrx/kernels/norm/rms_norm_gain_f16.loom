@@ -1,0 +1,83 @@
+// RMS norm of F32 rows, times an F32 gain, as F16 rows of cols values with a pitch. One norm covers width values (a multiple of cols).
+// The gain has gain_rows rows of width values, and norm r takes row r % gain_rows.
+// With ggml.norm.ids = 1, norm r reads row ids[r] of the src_rows rows of src. An id out of range reads the last row.
+
+config.decl @ggml.norm.ids : %v: index where [range(%v, 0, 1)]
+
+target.decl @ggml_wave32
+
+kernel.def target(@ggml_wave32) export("ggml_rms_norm_gain_f16") @ggml_rms_norm_gain_f16(%norms: index) {
+  %c1 = index.constant 1 : index
+  %threads = index.constant 128 : index
+  kernel.launch.config workgroups(%norms, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%norms_in: index, %width_in: index, %cols_in: index, %pitch_in: index, %gain_rows_in: index, %eps_bits: index, %src_rows_in: index, %src: buffer, %gain: buffer, %dst: buffer, %ids: buffer) {
+  %norms = index.assume %norms_in [range(%norms_in, 1, 1048576)] : index
+  %width = index.assume %width_in [range(%width_in, 64, 65536), multiple_of(%width_in, 64)] : index
+  %cols = index.assume %cols_in [range(%cols_in, 64, 65536), multiple_of(%cols_in, 64)] : index
+  %pitch = index.assume %pitch_in [range(%pitch_in, 64, 65600), multiple_of(%pitch_in, 64)] : index
+  %gain_rows = index.assume %gain_rows_in [range(%gain_rows_in, 1, 64)] : index
+  %src_rows = index.assume %src_rows_in [range(%src_rows_in, 1, 1048576)] : index
+  %z = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %threads = index.constant 128 : index
+  %row_id = kernel.workgroup.id<x> : index
+  %row = index.assume %row_id [lt(%row_id, %norms)] : index
+  %item = kernel.workitem.id<x> : index
+  %packets = index.div %width, %c8 : index
+  %col_packets = index.div %cols, %c8 : index
+  %pitch_packets = index.div %pitch, %c8 : index
+  %streams = index.div %width, %cols : index
+  %out_rows = index.mul %norms, %streams : index
+  %in = buffer.view %src[%z] : buffer -> view<[%src_rows]x[%packets]x8xf32>
+  %id_view = buffer.view %ids[%z] : buffer -> view<[%norms]xi32>
+  %ids_on = config.get @ggml.norm.ids : index
+  %use_ids = index.cmp eq, %ids_on, %c1 : index
+  %last_row = index.sub %src_rows, %c1 : index
+  %from_raw = scf.if %use_ids -> (index) {
+    %id_i = view.load %id_view[%row] : view<[%norms]xi32> -> i32
+    %id = index.cast %id_i : i32 to index
+    %id_ok = index.cmp ult, %id, %src_rows : index
+    %id_in = scf.select %id_ok, %id, %last_row : index
+    scf.yield %id_in : index
+  } else {
+    scf.yield %row : index
+  }
+  %from = index.assume %from_raw [range(%from_raw, 0, 1048575), lt(%from_raw, %src_rows)] : index
+  %gains = buffer.view %gain[%z] : buffer -> view<[%gain_rows]x[%packets]x8xf32>
+  %out = buffer.view %dst[%z] : buffer -> view<[%out_rows]x[%pitch_packets]x8xf16>
+  %zero = scalar.constant 0.0 : f32
+  %zero8 = vector.splatf 0.0 : vector<8xf32>
+  %parts = scf.for %p = [%item to %packets step %threads](%prior = %zero8 : vector<8xf32>) -> (vector<8xf32>) {
+    %v = vector.load %in[%from, %p, %c0] : view<[%src_rows]x[%packets]x8xf32> -> vector<8xf32>
+    %next = vector.fmaf %v, %v, %prior : vector<8xf32>
+    scf.yield %next : vector<8xf32>
+  }
+  %part = vector.reduce<addf> %parts, %zero : vector<8xf32>, f32
+  %sum = kernel.workgroup.reduce<addf> %part : f32
+  %width_i = index.cast %width : index to i32
+  %width_f = scalar.uitofp %width_i : i32 to f32
+  %mean = scalar.divf %sum, %width_f : f32
+  %eps_i = index.cast %eps_bits : index to i32
+  %eps = scalar.bitcast %eps_i : i32 to f32
+  %biased = scalar.addf %mean, %eps : f32
+  %inv = scalar.rsqrtf<afn> %biased : f32
+  %inv8 = vector.splat %inv : vector<8xf32>
+  %gain_row = index.rem %row, %gain_rows : index
+  %row0 = index.mul %row, %streams : index
+  scf.for %p = [%item to %packets step %threads] {
+    %v = vector.load %in[%from, %p, %c0] : view<[%src_rows]x[%packets]x8xf32> -> vector<8xf32>
+    %g = vector.load %gains[%gain_row, %p, %c0] : view<[%gain_rows]x[%packets]x8xf32> -> vector<8xf32>
+    %unit = vector.mulf %v, %inv8 : vector<8xf32>
+    %scaled = vector.mulf %unit, %g : vector<8xf32>
+    %h = vector.fptrunc %scaled : vector<8xf32> to vector<8xf16>
+    %stream = index.div %p, %col_packets : index
+    %col = index.rem %p, %col_packets : index
+    %o_raw = index.add %row0, %stream : index
+    %o = index.assume %o_raw [range(%o_raw, 0, 4194303), lt(%o_raw, %out_rows)] : index
+    %c = index.assume %col [lt(%col, %pitch_packets)] : index
+    vector.store %h, %out[%o, %c, %c0] : vector<8xf16>, view<[%out_rows]x[%pitch_packets]x8xf16>
+  }
+  kernel.return
+}

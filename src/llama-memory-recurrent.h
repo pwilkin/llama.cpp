@@ -74,6 +74,14 @@ public:
     // number of recurrent-state snapshots per seq for rollback; tensors are widened to (1 + n_rs_seq) groups
     uint32_t n_rs_seq = 0;
 
+    // The last rollback slot is free after a ubatch of many tokens. With cparams.rs_snapshot the graph stores there the state after
+    // the first snapshot_len() tokens: the end of a 64-token panel, at least 4 tokens before the end. 0: no snapshot.
+    static constexpr uint32_t snapshot_min = 256;
+    static uint32_t snapshot_len(uint32_t n_seqs, uint32_t n_seq_tokens) {
+        return n_seqs == 1 && n_seq_tokens >= snapshot_min ? (n_seq_tokens - 4)/64*64 : 0;
+    }
+    llama_pos snapshot_pos = -1; // position of the last token in the snapshot of the last ubatch
+
     // per-seq rollback index
     std::vector<uint32_t> rs_idx;
 
@@ -140,7 +148,7 @@ private:
     size_t size_s_bytes() const;
     size_t size_p_bytes() const;
 
-    void state_write_meta(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, llama_seq_id seq_id = -1) const;
+    void state_write_meta(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, llama_seq_id seq_id = -1, llama_pos pos = -1) const;
     void state_write_data(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges) const;
 
     bool state_read_meta(llama_io_read_i & io, uint32_t cell_count, llama_seq_id dest_seq_id = -1);

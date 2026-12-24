@@ -196,7 +196,7 @@ public:
     // graph_build API
     //
 
-    uint32_t get_n_kv(const slot_info & sinfo) const;
+    uint32_t get_n_kv(const slot_info & sinfo, uint32_t n_tokens = UINT32_MAX) const;
 
     // attention over the cells of each sequence of the ubatch instead of the whole cache (see ggml_flash_attn_ext_rows)
     // the ubatch splits into n_slices groups of tokens with one sequence each
@@ -218,6 +218,10 @@ public:
     // otherwise depend on whatever the masked-out cells last held.
     void zero_rows(uint32_t strm, uint32_t r0, uint32_t r1);
     void zero_idxs(uint32_t strm, const std::vector<uint32_t> & idxs);   // ascending cell indices
+
+    // a long run of freed cells is zeroed only when a graph can read the rows, i.e. below its n_kv: a short prompt after
+    // a 32K one waited 10 ms for the fill. For the caches that are read through llama_kv_cache_context, which calls this
+    void zero_stale(uint32_t n_kv);
     ggml_tensor * get_k_scale(int32_t il) const;
     ggml_tensor * get_v_scale(int32_t il) const;
 
@@ -312,6 +316,10 @@ private:
 
     const bool is_indexer = false;
 
+    // Padding of n_kv for batches of at most 4 tokens. A new n_kv costs a graph build and an HRX recording (26 ms of idle GPU
+    // for Qwen4-35B on gfx1151), 1K unused cells cost 0.04 ms for each batch.
+    uint32_t n_pad_small = 256;
+
     // env: LLAMA_ATTN_ROT_DISABLE
     uint32_t n_rot_k = 0;
     uint32_t n_rot_v = 0;
@@ -346,6 +354,10 @@ private:
     // from the buffer clear at construction, so clear() only has to wipe [0, rows_hw).
     std::vector<uint32_t> rows_hw;
     void rows_hw_init();
+
+    bool zero_on_read = false;     // see zero_stale()
+    std::vector<bool> stale;       // freed cells whose rows are not zero yet
+    uint32_t n_stale = 0;
 
     // caches that mirror our cells (see `other`): their rows go stale exactly when ours do
     std::vector<llama_kv_cache *> sharers;

@@ -58,6 +58,51 @@ func.def inline @ggml_hrx_mm_wmma_store(%dst: buffer, %d_span: index, %d_base: i
   func.return
 }
 
+// F16 output in tiles of 64 columns: [column / 64][row / 32][column % 64][row % 32], 66 blocks for each tile. The 64 x 32 values that a
+// step of the next product reads are together. This is the byte offset of the first value of this lane for the block at row0 of a tile.
+func.def inline @ggml_hrx_mm_tile64_origin(%tile: index, %row0: index) -> (offset) {
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %tile_bytes = index.constant 270336 : offset
+  %block_bytes = index.constant 4096 : offset
+  %line_bytes = index.constant 64 : offset
+  %half_bytes = index.constant 2 : offset
+  %lane0 = kernel.subgroup.lane.id : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+  %half = index.div %lane, %c16 : index
+  %r16 = index.rem %lane, %c16 : index
+  %block = index.div %row0, %c32 : index
+  %o0 = index.scale %tile, %tile_bytes : index, offset -> offset
+  %o1 = index.scale %block, %block_bytes : index, offset -> offset
+  %o2 = index.scale %half, %line_bytes : index, offset -> offset
+  %o3 = index.scale %r16, %half_bytes : index, offset -> offset
+  %s0 = index.add %o0, %o1 : offset
+  %s1 = index.add %o2, %o3 : offset
+  %r = index.add %s0, %s1 : offset
+  func.return %r : offset
+}
+
+// Stores the 16 x 16 result at (column, row), row 0 to 48, from the origin. The padding columns are stored too.
+func.def inline @ggml_hrx_mm_tile64_store(%dst: buffer, %origin: offset, %col: index, %row: index, %acc: vector<8xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c8 = index.constant 8 : index
+  %c32 = index.constant 32 : index
+  %v = buffer.view %dst[%origin] : buffer -> view<2x64x32xf16>
+  %block = index.div %row, %c32 : index
+  %part = index.rem %row, %c32 : index
+  scf.for %e = [%c0 to %c8 step %c1] unroll schedule(linear) {
+    %at0 = index.madd %e, %c2, %col : index
+    %at = index.assume %at0 [range(%at0, 0, 62)] : index
+    %f = vector.extract %acc[%e] : vector<8xf32> -> f32
+    %x = scalar.fptrunc %f : f32 to f16
+    view.store %x, %v[%block, %at, %part] : f16, view<2x64x32xf16>
+  }
+  scf.schedule.fence
+  func.return
+}
+
 func.def inline @ggml_hrx_mm_wmma_stage_weights64(%wtype: index, %weight: buffer, %w_span: index, %row_base: index, %row_valid: i1, %k: index, %k_size: index, %w_stage: buffer) {
   %t0 = kernel.workitem.id<x> : index
   %t = index.assume %t0 [range(%t0, 0, 255)] : index

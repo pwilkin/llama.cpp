@@ -99,7 +99,10 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn(
     // so no snapshot slot but the final state is ever read: run the plain scan
     const bool keep = cparams.n_rs_seq > 0 && n_seq_tokens <= (int64_t) cparams.n_rs_seq + 1;
 
-    if (!keep) {
+    // or keep one more state for a checkpoint, in the last rollback group
+    const int64_t n_snap = cparams.rs_snapshot ? llama_memory_recurrent::snapshot_len(n_seqs, n_seq_tokens) : 0;
+
+    if (!keep && n_snap == 0) {
         auto attn_out = build_delta_net(q, k, v, g, b, s);
         ggml_tensor * output    = attn_out.first;
         ggml_tensor * new_state = attn_out.second;
@@ -115,10 +118,13 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn(
     }
 
     const int64_t D = S_v * S_v * H_v;
-    const int64_t K = cparams.n_rs_seq + 1;
+    const int64_t K = keep ? cparams.n_rs_seq + 1 : 2;
 
     // state s is 4D [S_v, S_v, H_v, n_seqs]; K snapshot slots are written into the output.
     ggml_tensor * gdn_out = ggml_gated_delta_net(ctx0, q, k, v, g, b, s, K);
+    if (!keep) {
+        ggml_gated_delta_net_set_stride(gdn_out, n_seq_tokens - n_snap);
+    }
     const int64_t attn_score_elems    = S_v * H_v * n_seq_tokens * n_seqs;
     const int64_t state_size_per_snap = S_v * S_v * H_v * n_seqs;
 
@@ -145,7 +151,7 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn(
     ggml_tensor * dst = ggml_view_3d(ctx0, ssm_states_all,
         D, n_seqs, n_written,
         ssm_states_all->nb[1],
-        (size_t) mem_size * row_size,
+        (size_t) mem_size * row_size * (keep ? 1 : cparams.n_rs_seq),
         (size_t) kv_head * row_size);
 
     ggml_build_forward_expand(gf, ggml_cpy(ctx0, src, dst));

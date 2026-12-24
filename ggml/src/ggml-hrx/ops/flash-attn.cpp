@@ -782,6 +782,15 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
                 ctx->dispatch_writes = &writes_v4;
                 bool q_ok = kept || ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, pdesc),
                         { n_kv / 16, 4, v->ne[2] }, { n_kv, v->ne[2], vs[1], vs[2] }, { v, &v4 });
+                const ggml_tensor * k4 = ctx->k_stage.get(ctx, v4_bytes);
+                if (!k4) {
+                    return false;
+                }
+                const std::vector<const ggml_tensor *> writes_k4 = { k4 };
+                ctx->dispatch_writes = &writes_k4;
+                pdesc.symbol = "ggml_qsa_quad_pack_k";
+                q_ok = q_ok && (kept || ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, pdesc), { n_kv / 8, k->ne[2] },
+                        { n_kv, k->ne[2], ks[1], ks[2] }, { k, k4 }));
                 ggml_hrx_kernel_desc udesc;
                 udesc.file = "flash_attn/flash_attn_ext_qsa_quad.loom";
                 udesc.symbol = "ggml_qsa_quad_union";
@@ -817,9 +826,9 @@ static bool ggml_hrx_flash_attn_ext_run(ggml_backend_hrx_context * ctx, const gg
                     const std::vector<const ggml_tensor *> writes_o = { &out };
                     ctx->dispatch_writes = &writes_o;
                     q_ok = ggml_hrx_dispatch(ctx, ggml_hrx_get_kernel(ctx->device, qdesc), { k->ne[2], n_quads },
-                        { n_q, n_head, n_kv, qs[1], qs[2], (int64_t) (ggml_nbytes(q) / 4), ks[1], ks[2], v_head,
+                        { n_q, n_head, n_kv, qs[1], qs[2], (int64_t) (ggml_nbytes(q) / 4), v_head, v_head,
                           out_span, n_quads, u_cap, u_span, (int64_t) scale_bits, (int64_t) (ggml_nbytes(gate_rows) / 4) },
-                        { q, k, vsrc, &u, &out, gate_rows });
+                        { q, k4, vsrc, &u, &out, gate_rows });
                     ctx->dispatch_writes = old_writes;
                 }
                 return q_ok;

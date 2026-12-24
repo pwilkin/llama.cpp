@@ -57,9 +57,11 @@ int ggml_hrx_fuse_shexp_glu(ggml_backend_hrx_context * ctx, const ggml_cgraph * 
     }
     const int next = ggml_hrx_next_node(g, k);
     const ggml_tensor * cast = next >= 0 ? g->nodes[next] : nullptr;
-    const bool stage = cast && cast->op == GGML_OP_CPY && cast->src[0] == act && cast->view_src == cast->src[1] &&
+    // The kernel stores whole tiles of 128 tokens, so the buffer of the copy needs room for them.
+    const bool stage = cast && cast->op == GGML_OP_CPY && cast->src[0] == act && cast->view_src &&
         cast->type == GGML_TYPE_F16 && ggml_is_contiguous(cast) && ggml_are_same_shape(cast, act) &&
-        ggml_hrx_only_used_by(g, act, 1) && ggml_hrx_tensor_on_device(cast) && act->ne[0] == 512 && act->ne[1] % 128 == 0 &&
+        ggml_hrx_only_used_by(g, act, 1) && ggml_hrx_tensor_on_device(cast) && act->ne[0] == 512 &&
+        cast->view_offs + GGML_PAD(act->ne[1], 128) * act->ne[0] * sizeof(ggml_fp16_t) <= ggml_nbytes(cast->view_src) &&
         ggml_hrx_offset(cast) % 16 == 0 && ggml_nbytes(cast) <= INT_MAX &&
         !ggml_hrx_overlap(cast, x) && !ggml_hrx_overlap(cast, wg) && !ggml_hrx_overlap(cast, wu);
     const auto & mv = dev->tune->mul_mat_vec[GGML_TYPE_F32];

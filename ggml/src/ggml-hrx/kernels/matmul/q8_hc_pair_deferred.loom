@@ -1529,3 +1529,581 @@ kernel.def target(@ggml_wave32) export("ggml_mul_mat_wmma_q8_0_t256") @ggml_mul_
   vector.fragment.store<result> %o0r3c3, %y_view[%wave_row3, %oc33] shape [%c16, %c16] : vector<8xf32>, view<256x128xf32, %y_layout>
   kernel.return
 }
+
+func.def inline @ggml_hrx_hc_bits_f32(%bits: index) -> (f32) {
+  %i = index.cast %bits : index to i32
+  %f = scalar.bitcast %i : i32 to f32
+  func.return %f : f32
+}
+
+config.decl @ggml.hc.res_tiled : %value: index where [range(%value, 0, 1)]
+config.decl @ggml.hc.y_tiled : %value: index where [range(%value, 0, 1)]
+
+template.decl @ggml.f16.bits_f32(%bits: i16) -> (f32)
+
+// The first value of a lane in a BF16 tensor of four streams, as a byte offset. Tiled: 64 tokens share a tile, and the 64 x 32 values of a
+// step are together. gfx1151 reads about 210 GB/s this way and 120 to 145 GB/s from 64 rows at a time.
+func.def inline @ggml_hrx_hcp_origin(%tiled: index, %token: index, %s: index, %part: index) -> (offset) {
+  %c0 = index.constant 0 : index
+  %c64 = index.constant 64 : index
+  %value_bytes = index.constant 2 : offset
+  %line_bytes = index.constant 64 : offset
+  %tile_bytes = index.constant 1064960 : offset
+  %stream_bytes = index.constant 262144 : offset
+  %row_bytes = index.constant 16640 : offset
+  %row_stream_bytes = index.constant 4096 : offset
+  %on = index.cmp ne, %tiled, %c0 : index
+  %p = index.scale %part, %value_bytes : index, offset -> offset
+  %r = scf.if %on -> (offset) {
+    %tile = index.div %token, %c64 : index
+    %local = index.rem %token, %c64 : index
+    %a = index.scale %tile, %tile_bytes : index, offset -> offset
+    %b = index.scale %s, %stream_bytes : index, offset -> offset
+    %c = index.scale %local, %line_bytes : index, offset -> offset
+    %ab = index.add %a, %b : offset
+    %cp = index.add %c, %p : offset
+    %o = index.add %ab, %cp : offset
+    scf.yield %o : offset
+  } else {
+    %a = index.scale %token, %row_bytes : index, offset -> offset
+    %b = index.scale %s, %row_stream_bytes : index, offset -> offset
+    %ab = index.add %a, %b : offset
+    %o = index.add %ab, %p : offset
+    scf.yield %o : offset
+  }
+  func.return %r : offset
+}
+
+// The distance of two steps in values.
+func.def inline @ggml_hrx_hcp_pitch(%tiled: index) -> (index) {
+  %c0 = index.constant 0 : index
+  %near = index.constant 32 : index
+  %far = index.constant 2048 : index
+  %on = index.cmp ne, %tiled, %c0 : index
+  %r = scf.select %on, %far, %near : index
+  func.return %r : index
+}
+
+// 16 columns of the residual and of the block output for a step.
+func.def inline @ggml_hrx_hcp_load(%x: buffer, %res: buffer, %x_at: offset, %res_at: offset, %step: index) -> (vector<16xbf16>, vector<16xf16>) {
+  %c0 = index.constant 0 : index
+  %tiled = config.get @ggml.hc.res_tiled : index
+  %pitch = func.call @ggml_hrx_hcp_pitch(%tiled) : (index) -> (index)
+  %k = index.assume %step [range(%step, 0, 63)] : index
+  %res_v = buffer.view %res[%res_at] : buffer -> view<64x[%pitch]xbf16>
+  %r = vector.load %res_v[%k, %c0] : view<64x[%pitch]xbf16> -> vector<16xbf16>
+  %x_v = buffer.view %x[%x_at] : buffer -> view<64x2048xf16>
+  %h = vector.load %x_v[%k, %c0] : view<64x2048xf16> -> vector<16xf16>
+  func.return %r, %h : vector<16xbf16>, vector<16xf16>
+}
+
+func.def inline @ggml_hrx_hcp_gain(%gamma: buffer, %gamma_at: offset, %step: index) -> (vector<16xf32>) {
+  %c0 = index.constant 0 : index
+  %k = index.assume %step [range(%step, 0, 63)] : index
+  %gamma_v = buffer.view %gamma[%gamma_at] : buffer -> view<64x32xf32>
+  %g = vector.load %gamma_v[%k, %c0] : view<64x32xf32> -> vector<16xf32>
+  func.return %g : vector<16xf32>
+}
+
+// A code of the injection rows and the scale of its block.
+func.def inline @ggml_hrx_hcp_code(%w: buffer, %scale_at: offset, %code_at: offset, %step: index) -> (i16, i8) {
+  %c0 = index.constant 0 : index
+  %k = index.assume %step [range(%step, 0, 63)] : index
+  %scale_v = buffer.view %w[%scale_at] : buffer -> view<64x17xi16>
+  %d = view.load %scale_v[%k, %c0] : view<64x17xi16> -> i16
+  %code_v = buffer.view %w[%code_at] : buffer -> view<64x34xi8>
+  %q = view.load %code_v[%k, %c0] : view<64x34xi8> -> i8
+  func.return %d, %q : i16, i8
+}
+
+// The four injection rows have too few values for a wave of their own. A lane multiplies them with the 16 values that it has just made. The
+// 512 lanes decode the 4 rows x 4 streams x 32 columns of a step, one value for each lane, one step before the use.
+func.def inline @ggml_hrx_hcp_inject_stage(%stage: buffer, %d: index, %tile: index, %scale_bits: i16, %code: i8) {
+  %c2 = index.constant 2 : index
+  %base = index.constant 41984 : offset
+  %qf = scalar.sitofp %code : i8 to f32
+  %scale = template.apply<@ggml.f16.bits_f32>(%scale_bits) : (i16) -> (f32)
+  %vf = scalar.mulf %qf, %scale : f32
+  %v = scalar.fptrunc %vf : f32 to f16
+  %parity = index.rem %tile, %c2 : index
+  %view = buffer.view %stage[%base] : buffer -> view<2x512xf16>
+  view.store %v, %view[%parity, %d] : f16, view<2x512xf16>
+  func.return
+}
+
+func.def inline @ggml_hrx_hcp_inject(%stage: buffer, %step: index, %at: offset, %h: vector<16xf16>, %z: vector<4xf32>) -> (vector<4xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %parity = index.rem %step, %c2 : index
+  %view = buffer.view %stage[%at] : buffer -> view<2x4x128xf16>
+  %r = scf.for %row = [%c0 to %c4 step %c1](%acc = %z : vector<4xf32>) -> (vector<4xf32>) unroll {
+    %w = vector.load %view[%parity, %row, %c0] : view<2x4x128xf16> -> vector<16xf16>
+    %a0 = vector.extract %acc[%row] : vector<4xf32> -> f32
+    %av = vector.from_elements %a0 : vector<1xf32>
+    %sum = scf.for %e = [%c0 to %c8 step %c1](%t = %av : vector<1xf32>) -> (vector<1xf32>) unroll {
+      %i = index.mul %e, %c2 : index
+      %x2 = vector.slice %h[%i] : vector<16xf16> -> vector<2xf16>
+      %w2 = vector.slice %w[%i] : vector<16xf16> -> vector<2xf16>
+      %n = vector.dot2f %x2, %w2, %t : vector<2xf16>, vector<2xf16>, vector<1xf32>
+      scf.yield %n : vector<1xf32>
+    }
+    %sf = vector.extract %sum[0] : vector<1xf32> -> f32
+    scf.schedule.fence
+    %na = vector.insert %sf into %acc[%row] : f32, vector<4xf32>
+    scf.yield %na : vector<4xf32>
+  }
+  func.return %r : vector<4xf32>
+}
+
+// BF16 with ties to even, two values for each register. A NaN stays a NaN because the operations before it give the default NaN.
+func.def inline @ggml_hrx_hcp_bf16(%f: vector<16xf32>) -> (vector<16xbf16>) {
+  %w = vector.bitcast %f : vector<16xf32> to vector<16xi32>
+  %c16 = vector.splati 16 : vector<16xi32>
+  %one = vector.splati 1 : vector<16xi32>
+  %bias = vector.splati 32767 : vector<16xi32>
+  %up = vector.shrui %w, %c16 : vector<16xi32>
+  %odd = vector.andi %up, %one : vector<16xi32>
+  %s0 = vector.addi %w, %bias : vector<16xi32>
+  %s1 = vector.addi %s0, %odd : vector<16xi32>
+  %h = vector.shrui %s1, %c16 : vector<16xi32>
+  %t = vector.trunci %h : vector<16xi32> to vector<16xi16>
+  %r = vector.bitcast %t : vector<16xi16> to vector<16xbf16>
+  func.return %r : vector<16xbf16>
+}
+
+// Combines the values of a step, stores them for the block and as F16 input of the products, and adds the squares and the injection rows.
+func.def inline @ggml_hrx_hcp_put(%y: buffer, %y_at: offset, %stage: buffer, %stage_at: offset, %inj_at: offset, %step: index, %live: i1, %pw: f32, %old: f32, %r: vector<16xbf16>, %xh: vector<16xf16>, %g: vector<16xf32>, %q: vector<1xf32>, %inj: vector<4xf32>) -> (vector<1xf32>, vector<4xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c16 = index.constant 16 : index
+  %k = index.assume %step [range(%step, 0, 63)] : index
+  %x = vector.extf %xh : vector<16xf16> to vector<16xf32>
+  %rf = vector.extf %r : vector<16xbf16> to vector<16xf32>
+  %pwv = vector.splat %pw : vector<16xf32>
+  %f = vector.fmaf %x, %pwv, %rf : vector<16xf32>
+  %o = func.call @ggml_hrx_hcp_bf16(%f) : (vector<16xf32>) -> (vector<16xbf16>)
+  %tiled = config.get @ggml.hc.y_tiled : index
+  %pitch = func.call @ggml_hrx_hcp_pitch(%tiled) : (index) -> (index)
+  %y_v = buffer.view %y[%y_at] : buffer -> view<64x[%pitch]xbf16>
+  scf.if %live {
+    vector.store %o, %y_v[%k, %c0] : vector<16xbf16>, view<64x[%pitch]xbf16>
+  }
+  %qr = scf.for %e = [%c0 to %c16 step %c1](%acc = %q : vector<1xf32>) -> (vector<1xf32>) unroll {
+    %v = vector.slice %f[%e] : vector<16xf32> -> vector<1xf32>
+    %n = vector.fmaf %v, %v, %acc : vector<1xf32>
+    scf.yield %n : vector<1xf32>
+  }
+  // Alternate LDS tiles. The next barrier protects the previous read before this tile is used again.
+  %parity = index.rem %step, %c2 : index
+  %oldv = vector.splat %old : vector<16xf32>
+  %m = vector.mulf %f, %oldv : vector<16xf32>
+  %n = vector.mulf %m, %g : vector<16xf32>
+  %h = vector.fptrunc %n : vector<16xf32> to vector<16xf16>
+  %x_v = buffer.view %stage[%stage_at] : buffer -> view<2x10240xf16>
+  vector.store %h, %x_v[%parity, %c0] : vector<16xf16>, view<2x10240xf16>
+  %ir = func.call @ggml_hrx_hcp_inject(%stage, %step, %inj_at, %h, %inj) : (buffer, index, offset, vector<16xf16>, vector<4xf32>) -> (vector<4xf32>)
+  func.return %qr, %ir : vector<1xf32>, vector<4xf32>
+}
+
+func.def inline @ggml_hrx_hcp_weight(%w: buffer, %ws: index, %wbase: index, %s: index, %step: index) -> (i16, vector<8xi16>, vector<8xi16>) {
+  %c17 = index.constant 17 : index
+  %c64 = index.constant 64 : index
+  %b = index.madd %s, %c64, %step : index
+  %at = index.madd %b, %c17, %wbase : index
+  %d, %p, %q = func.call @ggml_hrx_mmq8_block_at(%w, %ws, %at) : (buffer, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+  func.return %d, %p, %q : i16, vector<8xi16>, vector<8xi16>
+}
+
+// 16 weights. The f16 with the bytes code + 128 and 0x64 is 1024 + code + 128, so the subtraction gives the code exactly.
+func.def inline @ggml_hrx_hcp_decode16(%q: vector<8xi16>, %d: vector<16xf16>, %exp: i32, %off: i32) -> (vector<16xf16>) {
+  %sign = scalar.constant -2139062144 : i32
+  %w = vector.bitcast %q : vector<8xi16> to vector<4xi32>
+  %ev = vector.from_elements %exp : vector<1xi32>
+  %eb = vector.bitcast %ev : vector<1xi32> to vector<4xi8>
+  %w0 = vector.extract %w[0] : vector<4xi32> -> i32
+  %x0 = scalar.xori %w0, %sign : i32
+  %v0 = vector.from_elements %x0 : vector<1xi32>
+  %b0 = vector.bitcast %v0 : vector<1xi32> to vector<4xi8>
+  %i0 = vector.interleave<0> %b0, %eb : vector<4xi8>, vector<4xi8> -> vector<8xi8>
+  %h0 = vector.bitcast %i0 : vector<8xi8> to vector<4xf16>
+  %w1 = vector.extract %w[1] : vector<4xi32> -> i32
+  %x1 = scalar.xori %w1, %sign : i32
+  %v1 = vector.from_elements %x1 : vector<1xi32>
+  %b1 = vector.bitcast %v1 : vector<1xi32> to vector<4xi8>
+  %i1 = vector.interleave<0> %b1, %eb : vector<4xi8>, vector<4xi8> -> vector<8xi8>
+  %h1 = vector.bitcast %i1 : vector<8xi8> to vector<4xf16>
+  %w2 = vector.extract %w[2] : vector<4xi32> -> i32
+  %x2 = scalar.xori %w2, %sign : i32
+  %v2 = vector.from_elements %x2 : vector<1xi32>
+  %b2 = vector.bitcast %v2 : vector<1xi32> to vector<4xi8>
+  %i2 = vector.interleave<0> %b2, %eb : vector<4xi8>, vector<4xi8> -> vector<8xi8>
+  %h2 = vector.bitcast %i2 : vector<8xi8> to vector<4xf16>
+  %w3 = vector.extract %w[3] : vector<4xi32> -> i32
+  %x3 = scalar.xori %w3, %sign : i32
+  %v3 = vector.from_elements %x3 : vector<1xi32>
+  %b3 = vector.bitcast %v3 : vector<1xi32> to vector<4xi8>
+  %i3 = vector.interleave<0> %b3, %eb : vector<4xi8>, vector<4xi8> -> vector<8xi8>
+  %h3 = vector.bitcast %i3 : vector<8xi8> to vector<4xf16>
+  %p = vector.concat<0> %h0, %h1, %h2, %h3 : vector<4xf16>, vector<4xf16>, vector<4xf16>, vector<4xf16> -> vector<16xf16>
+  %ov = vector.splat %off : vector<8xi32>
+  %of = vector.bitcast %ov : vector<8xi32> to vector<16xf16>
+  %v = vector.subf %p, %of : vector<16xf16>
+  %r = vector.mulf %v, %d : vector<16xf16>
+  func.return %r : vector<16xf16>
+}
+
+// A step of a stream: 64 tokens x 16 rows x 32 K for each wave. Both halves of a wave hold the 16 rows.
+func.def inline @ggml_hrx_hcp_mma(%stage: buffer, %s: index, %step: index, %d: i16, %qa: vector<8xi16>, %qb: vector<8xi16>, %z: vector<4x8xf32>, %exp: i32, %off: i32) -> (vector<4x8xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c16 = index.constant 16 : index
+  %c64 = index.constant 64 : index
+  %tile_bytes = index.constant 20480 : offset
+  %parity = index.rem %step, %c2 : index
+  %offset = index.scale %parity, %tile_bytes : index, offset -> offset
+  %x_view = buffer.view %stage[%offset] : buffer -> view<256x40xf16>
+  %d_bits = vector.from_elements %d : vector<1xi16>
+  %d_vec = vector.bitcast %d_bits : vector<1xi16> to vector<1xf16>
+  %d_f = vector.extract %d_vec[0] : vector<1xf16> -> f16
+  %dv = vector.splat %d_f : vector<16xf16>
+  %r = scf.for %j = [%c0 to %c2 step %c1](%ju = %z : vector<4x8xf32>) -> (vector<4x8xf32>) unroll schedule(linear) {
+    %kh = index.mul %j, %c16 : index
+    %is0 = index.cmp eq, %j, %c0 : index
+    %qj = scf.select %is0, %qa, %qb : vector<8xi16>
+    %wv = func.call @ggml_hrx_hcp_decode16(%qj, %dv, %exp, %off) : (vector<8xi16>, vector<16xf16>, i32, i32) -> (vector<16xf16>)
+    %rhs = vector.fragment<rhs> %wv shape [%c16, %c16] : vector<16xf16>
+    %upd = scf.for %f = [%c0 to %c4 step %c1](%m = %ju : vector<4x8xf32>) -> (vector<4x8xf32>) unroll schedule(linear) {
+      %f_row = index.mul %f, %c16 : index
+      %row = index.madd %s, %c64, %f_row : index
+      %lhs = vector.fragment.load<lhs> %x_view[%row, %kh] shape [%c16, %c16] : view<256x40xf16> -> vector<16xf16>
+      %ma = vector.extract %m[%f] : vector<4x8xf32> -> vector<8xf32>
+      %ma_init = vector.fragment<init> %ma shape [%c16, %c16] : vector<8xf32>
+      %na = vector.mma %lhs, %rhs, %ma_init : vector<16xf16>, vector<16xf16>, vector<8xf32>
+      %ua = vector.insert %na into %m[%f] : vector<8xf32>, vector<4x8xf32>
+      scf.yield %ua : vector<4x8xf32>
+    }
+    scf.schedule.fence
+    scf.yield %upd : vector<4x8xf32>
+  }
+  func.return %r : vector<4x8xf32>
+}
+
+// The combine of a HC step, y[i, s, t] = x[i, t] * post[s, t] + res[i, s, t], and the pair of products that reads the norm of y. A
+// workgroup has 64 tokens for the whole step and moves over the columns of the four streams together. So y goes from its registers into
+// the products, and memory gets one pass over x, res and y. The scale of a stream is known after its last column: the products read the
+// stream with the scale of the residual (inv on entry), and the sums of the stream get the quotient of the two scales at the end.
+// The order in a step matters: gfx1151 takes 3.9 ms for 16384 tokens when the loads start one or two streams before their use and the
+// output is stored in the middle of the step, and 4.8 ms when both are next to the barrier (2026-12-24).
+kernel.def target(@ggml_wave32) export("ggml_hc_combine_pair") @ggml_hc_combine_pair(%n_cols: index) {
+  %one = index.constant 1 : index
+  %wg_size = index.constant 512 : index
+  %c63 = index.constant 63 : index
+  %c64 = index.constant 64 : index
+  %cols_round = index.add %n_cols, %c63 : index
+  %col_tiles = index.div %cols_round, %c64 : index
+  kernel.launch.config workgroups(%col_tiles, %one, %one) workgroup_size(%wg_size, %one, %one) : index
+} launch(%n_cols_in: index, %scale_bits: index, %gi_bits: index, %go_bits: index, %eps_bits: index, %weight_in: buffer, %inject_in: buffer, %gamma_in: buffer, %x_in: buffer, %res_in: buffer, %post_in: buffer, %y_in: buffer, %dst_in: buffer, %dst_inject_in: buffer, %inv_in: buffer) {
+  %weight, %inject, %gamma, %x, %res, %post, %y, %dst, %dst_inject, %inv = buffer.assume.noalias %weight_in, %inject_in, %gamma_in, %x_in, %res_in, %post_in, %y_in, %dst_in, %dst_inject_in, %inv_in : buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer
+  %n_cols = index.assume %n_cols_in [range(%n_cols_in, 256, 32768)] : index
+  %w_s1 = index.constant 4352 : index
+  %w_span = index.constant 1114112 : index
+  %zero = index.constant 0 : offset
+  %scale = func.call @ggml_hrx_hc_bits_f32(%scale_bits) : (index) -> (f32)
+  %gi = func.call @ggml_hrx_hc_bits_f32(%gi_bits) : (index) -> (f32)
+  %go = func.call @ggml_hrx_hc_bits_f32(%go_bits) : (index) -> (f32)
+  %eps = func.call @ggml_hrx_hc_bits_f32(%eps_bits) : (index) -> (f32)
+  %exp = scalar.constant 1684300900 : i32
+  %off = scalar.constant 1686135936 : i32
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c63 = index.constant 63 : index
+  %zf = scalar.constant 0.0 : f32
+  %one_f = scalar.constant 1.0 : f32
+
+  // Two tiles of the input of the products (20480 bytes each), the scale quotients (1024), two tiles of the injection rows (1024 each).
+  %x_stage_bytes = index.constant 44032 : offset
+  %x_stage = buffer.alloca<workgroup> align(16) %x_stage_bytes : buffer
+  %r_at = index.constant 40960 : offset
+  %r_view = buffer.view %x_stage[%r_at] : buffer -> view<4x2x32xf32>
+  %wi0 = kernel.workitem.id<x> : index
+  %d = index.assume %wi0 [range(%wi0, 0, 511)] : index
+  %wave = kernel.subgroup.id : index
+  %lane0 = kernel.subgroup.lane.id : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+  %half = index.div %lane, %c16 : index
+  %r16 = index.rem %lane, %c16 : index
+  // Each of the 16 waves owns 16 rows of the down product.
+  %row0 = index.mul %wave, %c16 : index
+  %r = index.add %row0, %r16 : index
+  %wbase = index.mul %r, %w_s1 : index
+  // A lane has a token, a stream and 16 of the 32 columns of a step.
+  %s0 = index.rem %d, %c4 : index
+  %s = index.assume %s0 [range(%s0, 0, 3)] : index
+  %d4 = index.div %d, %c4 : index
+  %h01 = index.rem %d4, %c2 : index
+  %part0 = index.mul %h01, %c16 : index
+  %part = index.assume %part0 [range(%part0, 0, 16), multiple_of(%part0, 16)] : index
+  %local0 = index.div %d, %c8 : index
+  %local = index.assume %local0 [range(%local0, 0, 63)] : index
+  %group = kernel.workgroup.id<x> : index
+  %c64 = index.constant 64 : index
+  %col0 = index.mul %group, %c64 : index
+  %col = index.add %col0, %local : index
+  %last = index.sub %n_cols, %c1 : index
+  %token0 = index.min %col, %last : index
+  %token = index.assume %token0 [range(%token0, 0, 32767), lt(%token0, %n_cols)] : index
+  %live = index.cmp ult, %col, %n_cols : index
+  %inv_v = buffer.view %inv[%zero] : buffer -> view<[%n_cols]x4xf32>
+  %post_v = buffer.view %post[%zero] : buffer -> view<[%n_cols]x4xf32>
+  %old = view.load %inv_v[%token, %s] : view<[%n_cols]x4xf32> -> f32
+  %raw = view.load %post_v[%token, %s] : view<[%n_cols]x4xf32> -> f32
+  %rz = scalar.mulf %raw, %gi : f32
+  %rs = scalar.logisticf %rz : f32
+  %pw = scalar.mulf %rs, %go : f32
+
+  // The addresses of this lane at step 0.
+  %b2 = index.constant 2 : offset
+  %b4 = index.constant 4 : offset
+  %b2176 = index.constant 2176 : offset
+  %b8192 = index.constant 8192 : offset
+  %b8704 = index.constant 8704 : offset
+  %b64 = index.constant 64 : offset
+  %x_tile_bytes = index.constant 270336 : offset
+  %res_tiled = config.get @ggml.hc.res_tiled : index
+  %y_tiled = config.get @ggml.hc.y_tiled : index
+  %res_at = func.call @ggml_hrx_hcp_origin(%res_tiled, %token, %s, %part) : (index, index, index, index) -> (offset)
+  %y_at = func.call @ggml_hrx_hcp_origin(%y_tiled, %token, %s, %part) : (index, index, index, index) -> (offset)
+  %part_at = index.scale %part, %b2 : index, offset -> offset
+  %tile = index.div %token, %c64 : index
+  %in_tile = index.rem %token, %c64 : index
+  %x_at0 = index.scale %tile, %x_tile_bytes : index, offset -> offset
+  %x_at1 = index.scale %in_tile, %b64 : index, offset -> offset
+  %x_at2 = index.add %x_at0, %x_at1 : offset
+  %x_at = index.add %x_at2, %part_at : offset
+  %gamma_at0 = index.scale %s, %b8192 : index, offset -> offset
+  %gamma_at1 = index.scale %part, %b4 : index, offset -> offset
+  %gamma_at = index.add %gamma_at0, %gamma_at1 : offset
+  %b80 = index.constant 80 : offset
+  %b5120 = index.constant 5120 : offset
+  %stage_at0 = index.scale %s, %b5120 : index, offset -> offset
+  %stage_at1 = index.scale %local, %b80 : index, offset -> offset
+  %stage_at2 = index.add %stage_at0, %stage_at1 : offset
+  %stage_at = index.add %stage_at2, %part_at : offset
+  %inj_base = index.constant 41984 : offset
+  %inj_at0 = index.scale %s, %b64 : index, offset -> offset
+  %inj_at1 = index.add %inj_at0, %part_at : offset
+  %inj_at = index.add %inj_at1, %inj_base : offset
+  // Lane d decodes the injection row d / 128, stream (d / 32) % 4 and column d % 32.
+  %c128 = index.constant 128 : index
+  %code_row = index.div %d, %c128 : index
+  %code_in = index.rem %d, %c128 : index
+  %code_s = index.div %code_in, %c32 : index
+  %code_col = index.rem %d, %c32 : index
+  %scale_at0 = index.scale %code_row, %b8704 : index, offset -> offset
+  %scale_at1 = index.scale %code_s, %b2176 : index, offset -> offset
+  %scale_at = index.add %scale_at0, %scale_at1 : offset
+  %b1 = index.constant 1 : offset
+  %code_at0 = index.scale %code_col, %b1 : index, offset -> offset
+  %code_at1 = index.add %code_at0, %b2 : offset
+  %code_at = index.add %scale_at, %code_at1 : offset
+
+  %init = vector.splatf 0.0 : vector<4x8xf32>
+  %q_init = vector.splatf 0.0 : vector<1xf32>
+  %i_init = vector.splatf 0.0 : vector<4xf32>
+  %fr, %fx = func.call @ggml_hrx_hcp_load(%x, %res, %x_at, %res_at, %c0) : (buffer, buffer, offset, offset, index) -> (vector<16xbf16>, vector<16xf16>)
+  %fg = func.call @ggml_hrx_hcp_gain(%gamma, %gamma_at, %c0) : (buffer, offset, index) -> (vector<16xf32>)
+  %is, %ic = func.call @ggml_hrx_hcp_code(%inject, %scale_at, %code_at, %c0) : (buffer, offset, offset, index) -> (i16, i8)
+  %js, %jc = func.call @ggml_hrx_hcp_code(%inject, %scale_at, %code_at, %c1) : (buffer, offset, offset, index) -> (i16, i8)
+  %wd0, %wp0, %wq0 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c0, %c0) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+  %wd1, %wp1, %wq1 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c1, %c0) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+  func.call @ggml_hrx_hcp_inject_stage(%x_stage, %d, %c0, %is, %ic) : (buffer, index, index, i16, i8)
+  func.call @ggml_hrx_hcp_inject_stage(%x_stage, %d, %c1, %js, %jc) : (buffer, index, index, i16, i8)
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %fq, %fi = func.call @ggml_hrx_hcp_put(%y, %y_at, %x_stage, %stage_at, %inj_at, %c0, %live, %pw, %old, %fr, %fx, %fg, %q_init, %i_init) : (buffer, offset, buffer, offset, offset, index, i1, f32, f32, vector<16xbf16>, vector<16xf16>, vector<16xf32>, vector<1xf32>, vector<4xf32>) -> (vector<1xf32>, vector<4xf32>)
+  %a0, %a1, %a2, %a3, %sq, %ins, %ed0, %ep0, %eq0, %ed1, %ep1, %eq1 = scf.for %k = [%c0 to %c63 step %c1](%z0 = %init : vector<4x8xf32>, %z1 = %init : vector<4x8xf32>, %z2 = %init : vector<4x8xf32>, %z3 = %init : vector<4x8xf32>, %q = %fq : vector<1xf32>, %in_sum = %fi : vector<4xf32>, %d0 = %wd0 : i16, %p0 = %wp0 : vector<8xi16>, %q0 = %wq0 : vector<8xi16>, %d1 = %wd1 : i16, %p1 = %wp1 : vector<8xi16>, %q1 = %wq1 : vector<8xi16>) -> (vector<4x8xf32>, vector<4x8xf32>, vector<4x8xf32>, vector<4x8xf32>, vector<1xf32>, vector<4xf32>, i16, vector<8xi16>, vector<8xi16>, i16, vector<8xi16>, vector<8xi16>) {
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %kn = index.add %k, %c1 : index
+    %k2a = index.add %k, %c2 : index
+    %k2 = index.min %k2a, %c63 : index
+    %nr, %nx = func.call @ggml_hrx_hcp_load(%x, %res, %x_at, %res_at, %kn) : (buffer, buffer, offset, offset, index) -> (vector<16xbf16>, vector<16xf16>)
+    %ns, %nc = func.call @ggml_hrx_hcp_code(%inject, %scale_at, %code_at, %k2) : (buffer, offset, offset, index) -> (i16, i8)
+    scf.schedule.fence
+    %n0 = func.call @ggml_hrx_hcp_mma(%x_stage, %c0, %k, %d0, %p0, %q0, %z0, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+    scf.schedule.fence
+    %ng = func.call @ggml_hrx_hcp_gain(%gamma, %gamma_at, %kn) : (buffer, offset, index) -> (vector<16xf32>)
+    %d2, %p2, %q2 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c2, %k) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+    scf.schedule.fence
+    %n1 = func.call @ggml_hrx_hcp_mma(%x_stage, %c1, %k, %d1, %p1, %q1, %z1, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+    scf.schedule.fence
+    func.call @ggml_hrx_hcp_inject_stage(%x_stage, %d, %k, %ns, %nc) : (buffer, index, index, i16, i8)
+    %qn, %in_n = func.call @ggml_hrx_hcp_put(%y, %y_at, %x_stage, %stage_at, %inj_at, %kn, %live, %pw, %old, %nr, %nx, %ng, %q, %in_sum) : (buffer, offset, buffer, offset, offset, index, i1, f32, f32, vector<16xbf16>, vector<16xf16>, vector<16xf32>, vector<1xf32>, vector<4xf32>) -> (vector<1xf32>, vector<4xf32>)
+    scf.schedule.fence
+    %d3, %p3, %q3 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c3, %k) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+    scf.schedule.fence
+    %n2 = func.call @ggml_hrx_hcp_mma(%x_stage, %c2, %k, %d2, %p2, %q2, %z2, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+    scf.schedule.fence
+    %nd0, %np0, %nq0 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c0, %kn) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+    scf.schedule.fence
+    %n3 = func.call @ggml_hrx_hcp_mma(%x_stage, %c3, %k, %d3, %p3, %q3, %z3, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+    scf.schedule.fence
+    %nd1, %np1, %nq1 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c1, %kn) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+    scf.yield %n0, %n1, %n2, %n3, %qn, %in_n, %nd0, %np0, %nq0, %nd1, %np1, %nq1 : vector<4x8xf32>, vector<4x8xf32>, vector<4x8xf32>, vector<4x8xf32>, vector<1xf32>, vector<4xf32>, i16, vector<8xi16>, vector<8xi16>, i16, vector<8xi16>, vector<8xi16>
+  }
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %ld2, %lp2, %lq2 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c2, %c63) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+  %ld3, %lp3, %lq3 = func.call @ggml_hrx_hcp_weight(%weight, %w_span, %wbase, %c3, %c63) : (buffer, index, index, index, index) -> (i16, vector<8xi16>, vector<8xi16>)
+  %t0 = func.call @ggml_hrx_hcp_mma(%x_stage, %c0, %c63, %ed0, %ep0, %eq0, %a0, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+  %t1 = func.call @ggml_hrx_hcp_mma(%x_stage, %c1, %c63, %ed1, %ep1, %eq1, %a1, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+  %t2 = func.call @ggml_hrx_hcp_mma(%x_stage, %c2, %c63, %ld2, %lp2, %lq2, %a2, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+  %t3 = func.call @ggml_hrx_hcp_mma(%x_stage, %c3, %c63, %ld3, %lp3, %lq3, %a3, %exp, %off) : (buffer, index, index, i16, vector<8xi16>, vector<8xi16>, vector<4x8xf32>, i32, i32) -> (vector<4x8xf32>)
+  // Two lanes have the columns of a token and a stream.
+  %sq_lane = vector.reduce<addf> %sq, %zf : vector<1xf32>, f32
+  %four = scalar.constant 4 : i32
+  %width = scalar.constant 32 : i32
+  %sq_peer, %sq_ok = kernel.subgroup.shuffle<xor> %sq_lane, %four, %width : f32, i32, i32
+  %sum = scalar.addf %sq_lane, %sq_peer : f32
+  %inv_n = scalar.constant 0.00048828125 : f32
+  %mean = scalar.mulf %sum, %inv_n : f32
+  %biased = scalar.addf %mean, %eps : f32
+  %root = scalar.sqrtf %biased : f32
+  %new = scalar.divf %one_f, %root : f32
+  %quot = scalar.divf %new, %old : f32
+  %lead = index.cmp eq, %h01, %c0 : index
+  %lead_live = scalar.andi %live, %lead : i1
+  scf.if %lead_live {
+    view.store %new, %inv_v[%token, %s] : f32, view<[%n_cols]x4xf32>
+  }
+  scf.if %lead {
+    %odd = index.rem %local, %c2 : index
+    %pair = index.div %local, %c2 : index
+    view.store %quot, %r_view[%s, %odd, %pair] : f32, view<4x2x32xf32>
+  }
+  // The eight lanes of a token add their parts of the injection rows.
+  %one_i = scalar.constant 1 : i32
+  %two_i = scalar.constant 2 : i32
+  %quot_v = vector.splat %quot : vector<4xf32>
+  %in0v = vector.mulf %ins, %quot_v : vector<4xf32>
+  %in_all = scf.for %f = [%c0 to %c4 step %c1](%acc = %in0v : vector<4xf32>) -> (vector<4xf32>) unroll {
+    %b0 = vector.extract %acc[%f] : vector<4xf32> -> f32
+    %b1, %k1 = kernel.subgroup.shuffle<xor> %b0, %one_i, %width : f32, i32, i32
+    %b2 = scalar.addf %b0, %b1 : f32
+    %b3, %k3 = kernel.subgroup.shuffle<xor> %b2, %two_i, %width : f32, i32, i32
+    %b4 = scalar.addf %b2, %b3 : f32
+    %b5, %k5 = kernel.subgroup.shuffle<xor> %b4, %four, %width : f32, i32, i32
+    %b6 = scalar.addf %b4, %b5 : f32
+    %n = vector.insert %b6 into %acc[%f] : f32, vector<4xf32>
+    scf.yield %n : vector<4xf32>
+  }
+  %first = index.cmp eq, %s, %c0 : index
+  %first_live = scalar.andi %lead_live, %first : i1
+  scf.if %first_live {
+    %in_v = buffer.view %dst_inject[%zero] : buffer -> view<[%n_cols]x4xf32>
+    vector.store %in_all, %in_v[%token, %c0] : vector<4xf32>, view<[%n_cols]x4xf32>
+  }
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  // Element e of a lane is token 16 * f + half + 2 * e.
+  scf.for %f = [%c0 to %c4 step %c1] unroll {
+    %at = index.mul %f, %c8 : index
+    %cc = index.madd %f, %c16, %col0 : index
+    %g0 = vector.load %r_view[%c0, %half, %at] : view<4x2x32xf32> -> vector<8xf32>
+    %u0 = vector.extract %t0[%f] : vector<4x8xf32> -> vector<8xf32>
+    %g1 = vector.load %r_view[%c1, %half, %at] : view<4x2x32xf32> -> vector<8xf32>
+    %u1 = vector.extract %t1[%f] : vector<4x8xf32> -> vector<8xf32>
+    %g2 = vector.load %r_view[%c2, %half, %at] : view<4x2x32xf32> -> vector<8xf32>
+    %u2 = vector.extract %t2[%f] : vector<4x8xf32> -> vector<8xf32>
+    %g3 = vector.load %r_view[%c3, %half, %at] : view<4x2x32xf32> -> vector<8xf32>
+    %u3 = vector.extract %t3[%f] : vector<4x8xf32> -> vector<8xf32>
+    %s0a = vector.mulf %u0, %g0 : vector<8xf32>
+    %s1a = vector.fmaf %u1, %g1, %s0a : vector<8xf32>
+    %s2a = vector.fmaf %u2, %g2, %s1a : vector<8xf32>
+    %s3a = vector.fmaf %u3, %g3, %s2a : vector<8xf32>
+    func.call @ggml_hrx_hc_stage(%dst, %cc, %n_cols, %row0, %s3a, %scale) : (buffer, index, index, index, vector<8xf32>, f32)
+  }
+  kernel.return
+}
+
+config.decl @ggml.hc.shared_tiled : %value: index where [range(%value, 0, 1)]
+
+// The block output of a MoE layer in the F16 tiles that ggml_hc_combine_pair reads: the eight routes of a token, F16 rows in scratch, in
+// slot order, and then shared[i, t] * sigmoid(gate[t]). The shared output can be in the same tiles. A lane reads it before it stores there.
+kernel.def target(@ggml_wave32) export("ggml_hc_moe_sum") @ggml_hc_moe_sum(%n_cols: index) {
+  %one = index.constant 1 : index
+  %wg_size = index.constant 256 : index
+  kernel.launch.config workgroups(%n_cols, %one, %one) workgroup_size(%wg_size, %one, %one) : index
+} launch(%n_cols_in: index, %off_in: index, %pitch_in: index, %moe_in: buffer, %shared_in: buffer, %gate_in: buffer, %x_in: buffer) {
+  %moe, %shared, %gate, %x = buffer.assume.noalias %moe_in, %shared_in, %gate_in, %x_in : buffer, buffer, buffer, buffer
+  %n_cols = index.assume %n_cols_in [range(%n_cols_in, 256, 32768)] : index
+  %off = index.assume %off_in [range(%off_in, 0, 1073741824)] : index
+  %pitch = index.assume %pitch_in [range(%pitch_in, 2048, 2112), multiple_of(%pitch_in, 64)] : index
+  %zero = index.constant 0 : offset
+  %half = index.constant 2 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %t0 = kernel.workgroup.id<x> : index
+  %t = index.assume %t0 [lt(%t0, %n_cols)] : index
+  %w0 = kernel.workitem.id<x> : index
+  %w = index.assume %w0 [range(%w0, 0, 255)] : index
+  %i = index.mul %w, %c8 : index
+  %start = index.scale %off, %half : index, offset -> offset
+  %moe_l = encoding.layout.strided [%pitch, %c1] : encoding<layout>
+  %rows = index.mul %n_cols, %c8 : index
+  %moe_v = buffer.view %moe[%start] : buffer -> view<[%rows]x2048xf16, %moe_l>
+  %shared_v = buffer.view %shared[%zero] : buffer -> view<[%n_cols]x2048xf32>
+  %gate_v = buffer.view %gate[%zero] : buffer -> view<[%n_cols]xf32>
+  %c63 = index.constant 63 : index
+  %c64 = index.constant 64 : index
+  %up = index.add %n_cols, %c63 : index
+  %tiles = index.div %up, %c64 : index
+  %tile0 = index.div %t0, %c64 : index
+  %tile = index.assume %tile0 [range(%tile0, 0, 511), lt(%tile0, %tiles)] : index
+  %local = index.rem %t, %c64 : index
+  %c32 = index.constant 32 : index
+  %block0 = index.div %i, %c32 : index
+  %block = index.assume %block0 [range(%block0, 0, 63)] : index
+  %part0 = index.rem %i, %c32 : index
+  %part = index.assume %part0 [range(%part0, 0, 24), multiple_of(%part0, 8)] : index
+  %x_v = buffer.view %x[%zero] : buffer -> view<[%tiles]x66x64x32xf16>
+  %r0 = index.mul %t, %c8 : index
+  %seed = vector.splatf 0.0 : vector<8xf32>
+  %sum = scf.for %k = [%c0 to %c8 step %c1](%acc = %seed : vector<8xf32>) -> (vector<8xf32>) unroll {
+    %row0 = index.add %r0, %k : index
+    %row = index.assume %row0 [lt(%row0, %rows)] : index
+    %h = vector.load %moe_v[%row, %i] : view<[%rows]x2048xf16, %moe_l> -> vector<8xf16>
+    %f = vector.extf %h : vector<8xf16> to vector<8xf32>
+    %is_first = index.cmp eq, %k, %c0 : index
+    %add = vector.addf %acc, %f : vector<8xf32>
+    %next = scf.select %is_first, %f, %add : vector<8xf32>
+    scf.yield %next : vector<8xf32>
+  }
+  %shared_tiled = config.get @ggml.hc.shared_tiled : index
+  %in_place = index.cmp ne, %shared_tiled, %c0 : index
+  %sh = scf.if %in_place -> (vector<8xf32>) {
+    %sh16 = vector.load %x_v[%tile, %block, %local, %part] : view<[%tiles]x66x64x32xf16> -> vector<8xf16>
+    %shf = vector.extf %sh16 : vector<8xf16> to vector<8xf32>
+    scf.yield %shf : vector<8xf32>
+  } else {
+    %shf = vector.load %shared_v[%t, %i] : view<[%n_cols]x2048xf32> -> vector<8xf32>
+    scf.yield %shf : vector<8xf32>
+  }
+  %raw = view.load %gate_v[%t] : view<[%n_cols]xf32> -> f32
+  %sig = scalar.logisticf %raw : f32
+  %sig8 = vector.splat %sig : vector<8xf32>
+  %gated = vector.mulf %sh, %sig8 : vector<8xf32>
+  %out = vector.addf %sum, %gated : vector<8xf32>
+  %h = vector.fptrunc %out : vector<8xf32> to vector<8xf16>
+  vector.store %h, %x_v[%tile, %block, %local, %part] : vector<8xf16>, view<[%tiles]x66x64x32xf16>
+  kernel.return
+}

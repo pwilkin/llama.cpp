@@ -26,6 +26,9 @@ struct ple_match {
     const ggml_tensor * w       = nullptr;
     const ggml_tensor * store   = nullptr;
     const ggml_tensor * store_v = nullptr;
+    const ggml_tensor * snap    = nullptr; // prefill: the state after the first n_snap tokens, or nullptr
+    const ggml_tensor * snap_v  = nullptr;
+    int64_t n_snap = 0;
     const ggml_tensor * gated   = nullptr;
     const ggml_tensor * hidden  = nullptr;
     const ggml_tensor * out     = nullptr;
@@ -122,25 +125,28 @@ bool ple_match_at(const ggml_cgraph * g, int i, ple_match & m, bool prefill) {
         if (n->op != GGML_OP_CPY || n->src[0] == nullptr || n->src[0]->view_src != x) {
             continue;
         }
-        if (m.store != nullptr) {
+        const ggml_tensor * v = n->src[0];
+        const bool second = m.store != nullptr;
+        if (second && (!prefill || m.snap != nullptr || v->view_offs % sizeof(float) != 0 || v->view_offs / sizeof(float) < (size_t) past->ne[0] ||
+                       v->view_offs / sizeof(float) >= (size_t) T)) {
             return false;
         }
-        const ggml_tensor * v = n->src[0];
-        if (v->view_offs != (size_t) T * sizeof(float) || v->ne[0] != past->ne[0] || v->ne[1] != C ||
+        if ((!second && v->view_offs != (size_t) T * sizeof(float)) || v->ne[0] != past->ne[0] || v->ne[1] != C ||
             v->ne[2] != 1 || v->ne[3] != 1 || v->nb[0] != sizeof(float) ||
             n->ne[0] != past->ne[0] * C || n->ne[1] != 1 || n->ne[2] != 1 || n->ne[3] != 1 ||
             n->nb[0] != sizeof(float) || !ple_f32(n) || !ggml_hrx_only_used_by(g, v, 1)) {
             return false;
         }
-        m.store   = n;
-        m.store_v = v;
+        (second ? m.snap : m.store)     = n;
+        (second ? m.snap_v : m.store_v) = v;
+        m.n_snap = second ? (int64_t) (v->view_offs / sizeof(float)) : 0;
     }
     if (m.store == nullptr || std::find(views.begin(), views.end(), m.store_v) == views.end()) {
         return false;
     }
 
     for (const ggml_tensor * v : views) {
-        if (v == m.store_v) {
+        if (v == m.store_v || v == m.snap_v) {
             continue;
         }
         if (v->ne[0] != T || v->ne[1] != C) {
@@ -257,6 +263,9 @@ bool ple_match_at(const ggml_cgraph * g, int i, ple_match & m, bool prefill) {
 
     // No other compute node between the CONCAT and the final ADD: no writer can change an input in between.
     std::vector<const ggml_tensor *> expected = { x, m.store };
+    if (m.snap != nullptr) {
+        expected.push_back(m.snap);
+    }
     for (size_t k = 0; k < m.taps.size(); ++k) {
         expected.insert(expected.end(), { m.taps[k].cont, m.taps[k].mul });
         if (k > 0) {
@@ -297,6 +306,16 @@ bool ple_match_at(const ggml_cgraph * g, int i, ple_match & m, bool prefill) {
         ggml_hrx_overlap(m.store, cur) || ggml_hrx_overlap(m.store, w) ||
         ggml_hrx_overlap(m.store, gated) || ggml_hrx_overlap(m.store, hidden)) {
         return false;
+    }
+    if (m.snap != nullptr) {
+        if (!ggml_hrx_tensor_on_device(m.snap)) {
+            return false;
+        }
+        for (const ggml_tensor * t : { past, cur, w, x, gated, hidden, a2, m.store }) {
+            if (ggml_hrx_overlap(m.snap, t)) {
+                return false;
+            }
+        }
     }
     for (const ple_tap & t : m.taps) {
         if (ggml_hrx_overlap(x, t.wres) || ggml_hrx_overlap(a2, t.wres)) {
@@ -386,12 +405,15 @@ bool ple_run_prefill(ggml_backend_hrx_context * ctx, const ple_match & m) {
             (int64_t) (ggml_nbytes(m.gated) / 4), (int64_t) (ggml_nbytes(m.hidden) / 4), (int64_t) (ggml_nbytes(m.out) / 4),
         },
         { m.past, m.cur, &wfull, m.gated, m.hidden, m.out });
-    const std::vector<const ggml_tensor *> store_writes = { m.store };
-    ctx->dispatch_writes = &store_writes;
-    const int64_t lanes = m.P * m.C;
-    return ok && ggml_hrx_dispatch(ctx, ple_kernel(ctx, "ggml_ple_conv_prefill_store"), { lanes },
-        { lanes, T, m.P, cs[0], cs[1], (int64_t) (ggml_nbytes(m.cur) / 4), (int64_t) (ggml_nbytes(m.store) / 4) },
-        { m.cur, m.store });
+    auto store = [&](const ggml_tensor * dst, int64_t n) {
+        const std::vector<const ggml_tensor *> store_writes = { dst };
+        ctx->dispatch_writes = &store_writes;
+        const int64_t lanes = m.P * m.C;
+        return ggml_hrx_dispatch(ctx, ple_kernel(ctx, "ggml_ple_conv_prefill_store"), { lanes },
+            { lanes, n, m.P, cs[0], cs[1], (int64_t) (ggml_nbytes(m.cur) / 4), (int64_t) (ggml_nbytes(dst) / 4) },
+            { m.cur, dst });
+    };
+    return ok && store(m.store, T) && (m.snap == nullptr || store(m.snap, m.n_snap));
 }
 
 } // namespace

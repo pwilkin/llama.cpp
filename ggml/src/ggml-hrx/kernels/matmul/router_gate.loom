@@ -1,0 +1,167 @@
+// MoE router with 256 experts together with the gate of the shared expert, one more F32 weight row. 32 tokens for each workgroup of
+// 8 waves, one expert row for each lane. The input rows are F16 or are rounded to F16. K is 2048.
+// The layout is from loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom, da364845 (MIT), program/kernel/qwen4_router_sk8.loom.
+config.decl @ggml.router.x_f16 : %v: index where [range(%v, 0, 1)]
+target.decl @ggml_wave32
+
+func.def inline @ggml_router_x8(%input: buffer, %n: index, %col: index, %k: index) -> (vector<8xf16>) {
+  %zero = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %x16 = config.get @ggml.router.x_f16 : index
+  %half = index.cmp ne, %x16, %c0 : index
+  %c = index.assume %col [range(%col, 0, 1048575), lt(%col, %n)] : index
+  %kk = index.assume %k [range(%k, 0, 2040), multiple_of(%k, 8)] : index
+  %r = scf.if %half -> (vector<8xf16>) {
+    %v = buffer.view %input[%zero] : buffer -> view<[%n]x2048xf16>
+    %x = vector.load %v[%c, %kk] : view<[%n]x2048xf16> -> vector<8xf16>
+    scf.yield %x : vector<8xf16>
+  } else {
+    %v = buffer.view %input[%zero] : buffer -> view<[%n]x2048xf32>
+    %x = vector.load %v[%c, %kk] : view<[%n]x2048xf32> -> vector<8xf32>
+    %h = vector.fptrunc %x : vector<8xf32> to vector<8xf16>
+    scf.yield %h : vector<8xf16>
+  }
+  func.return %r : vector<8xf16>
+}
+
+// 64 weights of one row from the layout of ggml_router_pack8.
+func.def inline @ggml_router_w64(%weight: buffer, %row: index, %k: index) -> (vector<4x16xf16>) {
+  %zero = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %v = buffer.view %weight[%zero] : buffer -> view<256x2048xf16>
+  %col = index.mul %row, %c8 : index
+  %part = index.div %k, %c8 : index
+  %seed = vector.splatf 0.0 : vector<4x16xf16>
+  %r = scf.for %p = [%c0 to %c4 step %c1](%acc = %seed : vector<4x16xf16>) -> (vector<4x16xf16>) unroll schedule(linear) {
+    %a0 = index.madd %p, %c2, %part : index
+    %a = index.assume %a0 [range(%a0, 0, 254)] : index
+    %b = index.add %a, %c1 : index
+    %lo = vector.load %v[%a, %col] : view<256x2048xf16> -> vector<8xf16>
+    %hi = vector.load %v[%b, %col] : view<256x2048xf16> -> vector<8xf16>
+    %w = vector.concat<0> %lo, %hi : vector<8xf16>, vector<8xf16> -> vector<16xf16>
+    %n = vector.insert %w into %acc[%p] : vector<16xf16>, vector<4x16xf16>
+    scf.yield %n : vector<4x16xf16>
+  }
+  func.return %r : vector<4x16xf16>
+}
+
+kernel.def target(@ggml_wave32) export("ggml_router_gate32") @ggml_router_gate32(%n_cols: index) {
+  %one = index.constant 1 : index
+  %c31 = index.constant 31 : index
+  %c32 = index.constant 32 : index
+  %threads = index.constant 256 : index
+  %up = index.add %n_cols, %c31 : index
+  %groups = index.div %up, %c32 : index
+  kernel.launch.config workgroups(%groups, %one, %one) workgroup_size(%threads, %one, %one) : index
+} launch(%n_in: index, %weight_in: buffer, %input_in: buffer, %dst_in: buffer, %gate_w_in: buffer, %gate_out_in: buffer) {
+  %weight, %input, %dst, %gate_w, %gate_out = buffer.assume.noalias %weight_in, %input_in, %dst_in, %gate_w_in, %gate_out_in : buffer, buffer, buffer, buffer, buffer
+  %n = index.assume %n_in [range(%n_in, 1, 1048576)] : index
+  %zero = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c32 = index.constant 32 : index
+  %c64 = index.constant 64 : index
+  %t0 = kernel.workitem.id<x> : index
+  %t = index.assume %t0 [range(%t0, 0, 255)] : index
+  %s0 = kernel.subgroup.id : index
+  %s = index.assume %s0 [range(%s0, 0, 7)] : index
+  %lane0 = kernel.subgroup.lane.id : index
+  %lane = index.assume %lane0 [range(%lane0, 0, 31)] : index
+  %group = kernel.workgroup.id<x> : index
+  %first = index.mul %group, %c32 : index
+  %lid = index.rem %lane, %c16 : index
+  %x_row = index.div %lid, %c2 : index
+  %expert = index.madd %s, %c32, %lane : index
+
+  // Two stages of 64 K for the 32 tokens: one step reads a stage while the next one fills the other.
+  %lds_bytes = index.constant 8448 : offset
+  %lds = buffer.alloca<workgroup> align(16) %lds_bytes : buffer
+  %stage = buffer.view %lds[%zero] : buffer -> view<2x8x33x8xf16>
+  %ar = index.div %t, %c8 : index
+  %ak = index.rem %t, %c8 : index
+  %ak8 = index.mul %ak, %c8 : index
+  %token = index.add %first, %ar : index
+  %live = index.cmp ult, %token, %n : index
+  %last = index.sub %n, %c1 : index
+  %col = index.min %token, %last : index
+  %gate_view = buffer.view %gate_w[%zero] : buffer -> view<2048xf32>
+  %gate_seed = vector.splatf 0.0 : vector<8xf32>
+  %seed = vector.splatf 0.0 : vector<4x8xf32>
+  %gw_first = vector.load %gate_view[%ak8] : view<2048xf32> -> vector<8xf32>
+  %x_first = func.call @ggml_router_x8(%input, %n, %col, %ak8) : (buffer, index, index, index) -> (vector<8xf16>)
+  %w_first = func.call @ggml_router_w64(%weight, %expert, %c0) : (buffer, index, index) -> (vector<4x16xf16>)
+
+  %sums, %gate, %gw_end, %x_end, %w_end = scf.for %step = [%c0 to %c32 step %c1](%acc = %seed : vector<4x8xf32>, %g = %gate_seed : vector<8xf32>, %gw = %gw_first : vector<8xf32>, %x = %x_first : vector<8xf16>, %w = %w_first : vector<4x16xf16>) -> (vector<4x8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf16>, vector<4x16xf16>) {
+    %buf = index.rem %step, %c2 : index
+    vector.store %x, %stage[%buf, %ak, %ar, 0] : vector<8xf16>, view<2x8x33x8xf16>
+    kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+    %x32 = vector.extf %x : vector<8xf16> to vector<8xf32>
+    %g_next = vector.fmaf %gw, %x32, %g : vector<8xf32>
+    // The loads after the last step read the first values again. Nothing uses them.
+    %step1 = index.add %step, %c1 : index
+    %more = index.cmp ult, %step1, %c32 : index
+    %next = scf.select %more, %step1, %c0 : index
+    %nk = index.mul %next, %c64 : index
+    %xk0 = index.add %nk, %ak8 : index
+    %xk = index.assume %xk0 [range(%xk0, 0, 2040), multiple_of(%xk0, 8)] : index
+    %gw_next = vector.load %gate_view[%xk] : view<2048xf32> -> vector<8xf32>
+    %x_next = func.call @ggml_router_x8(%input, %n, %col, %xk) : (buffer, index, index, index) -> (vector<8xf16>)
+    %w_next = func.call @ggml_router_w64(%weight, %expert, %nk) : (buffer, index, index) -> (vector<4x16xf16>)
+    %acc_next = scf.for %p = [%c0 to %c4 step %c1](%pa = %acc : vector<4x8xf32>) -> (vector<4x8xf32>) unroll schedule(linear) {
+      %w16 = vector.extract %w[%p] : vector<4x16xf16> -> vector<16xf16>
+      %rhs = vector.fragment<rhs> %w16 shape [%c16, %c16] : vector<16xf16>
+      %ck0 = index.mul %p, %c2 : index
+      %ck1 = index.add %ck0, %c1 : index
+      %m = scf.for %q = [%c0 to %c4 step %c1](%qa = %pa : vector<4x8xf32>) -> (vector<4x8xf32>) unroll schedule(linear) {
+        %row = index.madd %q, %c8, %x_row : index
+        %x0 = vector.load %stage[%buf, %ck0, %row, 0] : view<2x8x33x8xf16> -> vector<8xf16>
+        %x1 = vector.load %stage[%buf, %ck1, %row, 0] : view<2x8x33x8xf16> -> vector<8xf16>
+        %x16 = vector.concat<0> %x0, %x1 : vector<8xf16>, vector<8xf16> -> vector<16xf16>
+        %lhs = vector.fragment<lhs> %x16 shape [%c16, %c16] : vector<16xf16>
+        %old = vector.extract %qa[%q] : vector<4x8xf32> -> vector<8xf32>
+        %init = vector.fragment<init> %old shape [%c16, %c16] : vector<8xf32>
+        %sum = vector.mma %lhs, %rhs, %init : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %out = vector.insert %sum into %qa[%q] : vector<8xf32>, vector<4x8xf32>
+        scf.yield %out : vector<4x8xf32>
+      }
+      scf.yield %m : vector<4x8xf32>
+    }
+    scf.yield %acc_next, %g_next, %gw_next, %x_next, %w_next : vector<4x8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf16>, vector<4x16xf16>
+  }
+
+  %out_view = buffer.view %dst[%zero] : buffer -> view<[%n]x256xf32>
+  scf.for %q = [%c0 to %c4 step %c1] unroll schedule(linear) {
+    %sum = vector.extract %sums[%q] : vector<4x8xf32> -> vector<8xf32>
+    %base = index.madd %q, %c8, %first : index
+    scf.for %e = [%c0 to %c8 step %c1] unroll schedule(linear) {
+      %row = index.add %base, %e : index
+      %ok = index.cmp ult, %row, %n : index
+      scf.if %ok {
+        %r = index.assume %row [range(%row, 0, 1048575), lt(%row, %n)] : index
+        %v = vector.extract %sum[%e] : vector<8xf32> -> f32
+        view.store %v, %out_view[%r, %expert] : f32, view<[%n]x256xf32>
+      }
+    }
+  }
+
+  // The 8 lanes with the same token hold the parts of its gate sum.
+  %f0 = scalar.constant 0.0 : f32
+  %part = vector.reduce<addf> %gate, %f0 : vector<8xf32>, f32
+  %gate_sum = kernel.subgroup.reduce<addf> %part {cluster_size = 8} : f32
+  %lead = index.cmp eq, %ak, %c0 : index
+  %store = scalar.andi %lead, %live : i1
+  scf.if %store {
+    %r = index.assume %token [range(%token, 0, 1048575), lt(%token, %n)] : index
+    %gate_dst = buffer.view %gate_out[%zero] : buffer -> view<[%n]xf32>
+    view.store %gate_sum, %gate_dst[%r] : f32, view<[%n]xf32>
+  }
+  kernel.return
+}

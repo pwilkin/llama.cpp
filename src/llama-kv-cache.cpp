@@ -107,6 +107,11 @@ llama_kv_cache::llama_kv_cache(
 
     const uint32_t n_layer = hparams.n_layer_all;
 
+    if (model.arch == LLM_ARCH_QWEN4EXP && offload && model.dev_output()) {
+        auto * reg = ggml_backend_dev_backend_reg(model.dev_output());
+        n_pad_small = reg && std::strcmp(ggml_backend_reg_name(reg), "HRX") == 0 ? 1024 : 256;
+    }
+
     // define a comparator for the buft -> ctx map to ensure that the order is well-defined:
     struct ggml_backend_buft_comparator {
         bool operator()(const ggml_backend_buffer_type_t & lhs, const ggml_backend_buffer_type_t & rhs) const {
@@ -450,6 +455,8 @@ void llama_kv_cache::clear(bool data) {
             zero_rows(s, 0, rows_hw[s]);
             rows_hw[s] = 0;
         }
+        stale.clear();
+        n_stale = 0;
     }
     for (uint32_t s = 0; s < n_stream; ++s) {
         v_cells[s].reset();
@@ -1357,12 +1364,12 @@ uint32_t llama_kv_cache::get_stream(llama_seq_id seq_id) const {
     return seq_to_stream[seq_id];
 }
 
-uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
+uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo, uint32_t n_tokens) const {
     uint32_t result = 0;
 
     // pad the n_kv value so that the graph remains constant across batches and can be reused
     // note: this also helps some backends with performance (f.ex https://github.com/ggml-org/llama.cpp/pull/16812#issuecomment-3455112220)
-    const uint32_t n_pad = 256;
+    const uint32_t n_pad = n_tokens <= 4 ? n_pad_small : 256;
 
     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
         const auto & cells = v_cells[sinfo.strm[s]];
@@ -1580,9 +1587,42 @@ void llama_kv_cache::zero_idxs(uint32_t strm, const std::vector<uint32_t> & idxs
             ++j;
         }
 
-        zero_rows(strm, idxs[i], idxs[j] + 1);
+        if (zero_on_read && j - i >= 1024) {
+            stale.resize(get_size(), false);
+            for (size_t k = i; k <= j; ++k) {
+                n_stale += !stale[idxs[k]];
+                stale[idxs[k]] = true;
+            }
+        } else {
+            zero_rows(strm, idxs[i], idxs[j] + 1);
+        }
 
         i = j + 1;
+    }
+}
+
+void llama_kv_cache::zero_stale(uint32_t n_kv) {
+    if (other) {
+        other->zero_stale(n_kv);
+        return;
+    }
+
+    zero_on_read = n_stream == 1;
+
+    for (uint32_t i = 0; n_stale > 0 && i < n_kv; ++i) {
+        if (!stale[i]) {
+            continue;
+        }
+        // a used cell has new rows, or gets them from the graph
+        uint32_t j = i;
+        for (; j < n_kv && stale[j] && v_cells[0].is_empty(j) == v_cells[0].is_empty(i); ++j) {
+            stale[j] = false;
+            n_stale--;
+        }
+        if (v_cells[0].is_empty(i)) {
+            zero_rows(0, i, j);
+        }
+        i = j - 1;
     }
 }
 
@@ -3352,8 +3392,9 @@ bool llama_kv_cache_context::apply() {
     }
 
     kv->apply_ubatch(sinfos[i_cur], ubatches[i_cur]);
-    n_kv      = kv->get_n_kv(sinfos[i_cur]);
+    n_kv      = kv->get_n_kv(sinfos[i_cur], ubatches[i_cur].n_tokens);
     n_kv_rows = kv->get_n_kv_rows(ubatches[i_cur]);
+    kv->zero_stale(n_kv);
 
     return true;
 }

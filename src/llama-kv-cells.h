@@ -134,13 +134,13 @@ public:
     // the index of the first cell that is used
     // return 0 if no cells are used
     uint32_t used_min() const {
-        return used.empty() ? 0 : *used.begin();
+        return used.min();
     }
 
     // the index of the last cell that is used + 1
     // return 0 if no cells are used
     uint32_t used_max_p1() const {
-        return used.empty() ? 0 : *used.rbegin() + 1;
+        return used.max_p1();
     }
 
     bool get_has_shift() const {
@@ -318,31 +318,29 @@ public:
 
         auto & sp = seq_pos[seq_id];
 
-        // the whole sequence: drop the sorted sets at once
+        // the whole sequence: walk its bits, and keep the nodes of the sorted set for the next cells
         if (!sp.empty() && sp.begin()->first >= p0 && sp.rbegin()->first < p1) {
             std::vector<uint32_t> empty;
             empty.reserve(sp.size());
-            for (const auto & e : sp) {
-                const uint32_t i = e.second;
-                assert(seq[i].test(seq_id));
-                seq[i].reset(seq_id);
-                seq_bits[seq_id][i/64] &= ~(1ull << (i%64));
-                if (seq[i].none()) {
-                    pos[i] = -1;
-                    ext[i].reset();
-                    shift[i] = 0;
-                    empty.push_back(i);
+            for (uint32_t w = 0; w < seq_bits[seq_id].size(); ++w) {
+                uint64_t & bits = seq_bits[seq_id][w];
+                while (bits) {
+                    const uint32_t i = 64*w + ctz64(bits);
+                    bits &= bits - 1;
+                    seq[i].reset(seq_id);
+                    if (seq[i].none()) {
+                        pos[i] = -1;
+                        ext[i].reset();
+                        shift[i] = 0;
+                        used.erase(i);
+                        empty.push_back(i);
+                    }
                 }
+            }
+            if (sp.size() > pos_spare.size()) {
+                pos_spare.swap(sp);
             }
             sp.clear();
-            if (empty.size() == used.size()) {
-                used.clear();
-            } else {
-                for (const uint32_t i : empty) {
-                    used.erase(i);
-                }
-            }
-            std::sort(empty.begin(), empty.end());
             if (!empty.empty()) {
                 res = empty.front();
             }
@@ -679,7 +677,56 @@ private:
     bool has_shift = false;
 
     // set of indices of used cells (i.e. pos[i] != -1, allowed to not have any seq_id)
-    std::set<uint32_t> used;
+    struct idx_set {
+        std::vector<uint64_t> bits;
+        uint32_t n = 0;
+
+        void insert(uint32_t i) {
+            if (i/64 >= bits.size()) {
+                bits.resize(i/64 + 1, 0);
+            }
+            n += !(bits[i/64] >> (i%64) & 1);
+            bits[i/64] |= 1ull << (i%64);
+        }
+
+        void erase(uint32_t i) {
+            if (i/64 < bits.size()) {
+                n -= bits[i/64] >> (i%64) & 1;
+                bits[i/64] &= ~(1ull << (i%64));
+            }
+        }
+
+        void clear() {
+            std::fill(bits.begin(), bits.end(), 0);
+            n = 0;
+        }
+
+        uint32_t size() const {
+            return n;
+        }
+
+        uint32_t min() const {
+            for (uint32_t w = 0; n && w < bits.size(); ++w) {
+                if (bits[w]) {
+                    return 64*w + ctz64(bits[w]);
+                }
+            }
+            return 0;
+        }
+
+        uint32_t max_p1() const {
+            for (uint32_t w = bits.size(); n && w > 0; --w) {
+                if (bits[w - 1]) {
+                    uint32_t i = 64*(w - 1);
+                    for (uint64_t b = bits[w - 1]; b; b >>= 1) {
+                        ++i;
+                    }
+                    return i;
+                }
+            }
+            return 0;
+        }
+    } used;
 
     std::vector<llama_pos> pos;
 
@@ -716,6 +763,9 @@ private:
     //
     std::set<std::pair<llama_pos, uint32_t>> seq_pos[LLAMA_MAX_SEQ];
 
+    // the set of a removed sequence, its nodes are used again: the allocator takes milliseconds for a long sequence
+    std::set<std::pair<llama_pos, uint32_t>> pos_spare;
+
     // bit i of seq_bits[s] is set if cell i carries sequence s (the transpose of `seq`), used to build the cell lists
     // allocated on the first cell of the sequence, so the copies made by cp() never allocate it
     std::vector<uint64_t> seq_bits[LLAMA_MAX_SEQ];
@@ -731,7 +781,14 @@ private:
     }
 
     void seq_pos_inc(llama_seq_id s, uint32_t i) {
-        seq_pos[s].insert({ pos[i], i });
+        // mostly the cells come in the order of their positions
+        if (pos_spare.empty()) {
+            seq_pos[s].insert(seq_pos[s].end(), { pos[i], i });
+        } else {
+            auto node = pos_spare.extract(pos_spare.begin());
+            node.value() = { pos[i], i };
+            seq_pos[s].insert(seq_pos[s].end(), std::move(node));
+        }
 
         if (seq_bits[s].empty()) {
             seq_bits[s].assign((pos.size() + 63)/64, 0);

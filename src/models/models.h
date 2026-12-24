@@ -2910,6 +2910,7 @@ struct llama_model_qwen4exp : public llama_model_base {
     // HRX: the preloaded n-gram table (see load_ple_table) imported as one HRX buffer, so the graph
     // gathers its rows on the GPU; nullptr when not preloaded or not available. The first call waits for the preload.
     ggml_tensor * ple_device_table() const;
+    bool ple_gathers_on_device(int64_t n_tokens) const; // a prompt batch takes its rows from ple_device_table()
     bool reads_device_drafts() const override;
     mutable std::once_flag          ple_dev_once;
     mutable ggml_context_ptr        ple_dev_ctx;

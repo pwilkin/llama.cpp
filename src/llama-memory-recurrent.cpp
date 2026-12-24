@@ -824,7 +824,8 @@ size_t llama_memory_recurrent::size_p_bytes() const {
 }
 
 void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq_id, llama_state_seq_flags flags) const {
-    GGML_UNUSED(flags);
+    const bool snapshot = flags & LLAMA_STATE_SEQ_FLAGS_SNAPSHOT;
+    GGML_ASSERT(!snapshot || (seq_id >= 0 && n_rs_seq > 0 && snapshot_pos >= 0));
 
     std::vector<std::pair<uint32_t, uint32_t>> cell_ranges; // ranges, from inclusive, to exclusive
     std::vector<std::pair<uint32_t, uint32_t>> cell_ranges_data; // logical source row ranges
@@ -860,7 +861,10 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
                 }
             }
 
-            if (rollback_gdn && rs_idx_cur < 4) {
+            if (snapshot) {
+                GGML_ASSERT(rs_idx_cur == 0);
+                rs_idx_cur = n_rs_seq;
+            } else if (rollback_gdn && rs_idx_cur < 4) {
                 GGML_ASSERT(rollback_gdn(rollback_rows.data(), rollback_rows.size(), rs_idx_cur));
             }
             const uint32_t cell_id = rs_idx_cur * size + (cell.src >= 0 ? cell.src : (int32_t) i);
@@ -903,7 +907,7 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
 
     io.write(&cell_count, sizeof(cell_count));
 
-    state_write_meta(io, cell_ranges, seq_id);
+    state_write_meta(io, cell_ranges, seq_id, snapshot ? snapshot_pos : -1);
     state_write_data(io, cell_ranges_data);
 }
 
@@ -941,11 +945,11 @@ void llama_memory_recurrent::state_read(llama_io_read_i & io, llama_seq_id seq_i
     }
 }
 
-void llama_memory_recurrent::state_write_meta(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, llama_seq_id seq_id) const {
+void llama_memory_recurrent::state_write_meta(llama_io_write_i & io, const std::vector<std::pair<uint32_t, uint32_t>> & cell_ranges, llama_seq_id seq_id, llama_pos pos_new) const {
     for (const auto & range : cell_ranges) {
         for (uint32_t i = range.first; i < range.second; ++i) {
             const auto & cell = cells[i];
-            const llama_pos pos      = cell.pos;
+            const llama_pos pos      = pos_new >= 0 ? pos_new : cell.pos;
             const uint32_t  n_seq_id = seq_id == -1 ? cell.seq_id.size() : 0;
 
             io.write(&pos,      sizeof(pos));
@@ -1374,6 +1378,10 @@ bool llama_memory_recurrent_context::apply() {
         GGML_ASSERT(mem->rollback_gdn(mem->rollback_rows.data(), mem->rollback_rows.size(), 4 + row));
     }
     mem->find_slot(ubatches[i_next]);
+
+    const auto & ubatch = ubatches[i_next];
+    const uint32_t n_snap = llama_memory_recurrent::snapshot_len(ubatch.n_seqs, ubatch.n_seq_tokens);
+    mem->snapshot_pos = n_snap > 0 ? ubatch.pos[n_snap - 1] : -1;
 
     return true;
 }

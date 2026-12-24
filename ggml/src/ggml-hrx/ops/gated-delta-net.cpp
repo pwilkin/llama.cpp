@@ -6,9 +6,13 @@
 #include <climits>
 
 static constexpr int64_t GGML_HRX_GDN_S = 128;
+static constexpr int64_t GGML_HRX_GDN_CHUNK_MIN_TOKENS = 256;
+
+static int64_t ggml_hrx_gdn_stride(const ggml_tensor * op) {
+    return std::max(1, ggml_get_op_params_i32(op, 1));
+}
 
 bool ggml_hrx_supports_gated_delta_net(const ggml_hrx_device_context * dev, const ggml_tensor * op) {
-    GGML_UNUSED(dev);
     const ggml_tensor * q     = op->src[0];
     const ggml_tensor * k     = op->src[1];
     const ggml_tensor * v     = op->src[2];
@@ -36,6 +40,12 @@ bool ggml_hrx_supports_gated_delta_net(const ggml_hrx_device_context * dev, cons
     if (!ggml_is_contiguous(g) || !ggml_is_contiguous(beta) || !ggml_is_contiguous(state) || !ggml_is_contiguous(op)) {
         return false;
     }
+    // Only the chunked kernels keep an older state, at the start of a 32-token chunk.
+    const int64_t stride = ggml_hrx_gdn_stride(op);
+    if (stride > 1 && (std::strcmp(dev->arch->name, "gfx1151") != 0 || dev->arch->matrix_op != GGML_HRX_MATRIX_OP_WMMA_GFX11 || n_seqs != 1 ||
+                       n_tokens < GGML_HRX_GDN_CHUNK_MIN_TOKENS || ggml_get_op_params_i32(op, 0) != 2 || stride >= n_tokens || (n_tokens - stride) % 32 != 0)) {
+        return false;
+    }
     // The kernel loads 16 values of q and k, and 4 of v, at once.
     for (const ggml_tensor * t : { q, k, v }) {
         if (t->nb[0] != sizeof(float) || t->nb[1] % 16 != 0 || t->nb[2] % 16 != 0 || t->nb[3] % 16 != 0 || t->view_offs % 16 != 0 ||
@@ -55,17 +65,16 @@ static ggml_hrx_kernel * ggml_hrx_gdn_kernel(const ggml_backend_hrx_context * ct
     return ggml_hrx_get_kernel(ctx->device, desc);
 }
 
-// One sequence of at least GGML_HRX_GDN_CHUNK_MIN_TOKENS tokens that keeps only the final state runs the
+// One sequence of at least GGML_HRX_GDN_CHUNK_MIN_TOKENS tokens that keeps the final state, and one older state at most, runs the
 // chunked kernels (ssm/gated_delta_net_chunk.loom, F16 matrix products): prep writes T, P, gc and beta of each 32-token chunk to
 // scratch, then split walks the chunks with one workgroup for each head.
 // gfx1151, Qwen4-35B-A3B pp4096 (dispatch profile, per GDN layer): prep 0.60 ms + split 1.71 ms with the L2 and gate fusions, against
 // 3.12 ms for the window4 scan plus 0.70 ms (q/k L2 norm) and 0.93 ms (gated norm). The 256-token minimum is not tuned.
-static constexpr int64_t GGML_HRX_GDN_CHUNK_MIN_TOKENS = 256;
 static constexpr int64_t GGML_HRX_GDN_CHUNK_TP_HALVES  = 2304; // T and P (2 x 32 x 32 F16), gc, beta and the q, k inverse norms (4 x 32 F32)
 
 static bool ggml_hrx_gdn_chunk_ok(const ggml_backend_hrx_context * ctx, const ggml_tensor * node, int64_t n_slots) {
     const ggml_tensor * v = node->src[2];
-    return std::strcmp(ctx->device->arch->name, "gfx1151") == 0 && n_slots == 1 && v->ne[3] == 1 &&
+    return std::strcmp(ctx->device->arch->name, "gfx1151") == 0 && n_slots == (ggml_hrx_gdn_stride(node) > 1 ? 2 : 1) && v->ne[3] == 1 &&
            v->ne[2] >= GGML_HRX_GDN_CHUNK_MIN_TOKENS && ctx->device->arch->matrix_op == GGML_HRX_MATRIX_OP_WMMA_GFX11;
 }
 
@@ -85,7 +94,8 @@ static int64_t ggml_hrx_f32_bits(float f) {
 
 // qk_raw != nullptr: q and k are qk_raw[0] and qk_raw[1] before build_gdn_l2_norm, and the kernels normalize them with eps l2_eps.
 // gate != nullptr: split writes the gated norm of the outputs to gate->out, and not the outputs to node.
-static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_tensor * node, const ggml_tensor * cache,
+// cache_s2: distance of the second state slot in cache, in elements.
+static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_tensor * node, const ggml_tensor * cache, int64_t cache_s2,
                                    const ggml_tensor * gather, const ggml_tensor * const * qk_raw = nullptr, float l2_eps = 0.0f,
                                    const ggml_hrx_gdn_gate * gate = nullptr, bool packed = false, bool check = false) {
     const ggml_tensor * q     = qk_raw != nullptr ? qk_raw[0] : node->src[0];
@@ -107,6 +117,7 @@ static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_te
         return false;
     }
     const char *  l2norm   = qk_raw != nullptr ? "1" : "0";
+    const int64_t stride   = ggml_hrx_gdn_stride(node);
 
     int64_t qs[GGML_MAX_DIMS];
     int64_t ks[GGML_MAX_DIMS];
@@ -133,6 +144,7 @@ static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_te
                      { "ggml.gdn.gate", gate != nullptr ? "1" : "0" } };
     prep.config.push_back({ "ggml.gdn.packed", packed ? "1" : "0" });
     split.config.push_back({ "ggml.gdn.packed", packed ? "1" : "0" });
+    split.config.push_back({ "ggml.gdn.snap", stride > 1 ? "1" : "0" });
     auto * kp = ggml_hrx_get_kernel(ctx->device, prep);
     auto * kspl = ggml_hrx_get_kernel(ctx->device, split);
     if (check) {
@@ -164,6 +176,7 @@ static bool ggml_hrx_gdn_chunk_run(ggml_backend_hrx_context * ctx, const ggml_te
             (int64_t) (ggml_nbytes(node) / 4),
             zs[1], zs[2], (int64_t) (ggml_nbytes(z) / 4), o_s1, o_s2, (int64_t) (ggml_nbytes(out) / 2),
             ggml_hrx_f32_bits(gate != nullptr ? gate->eps : 0.0f),
+            (n_tokens - stride) / 32, cache != nullptr ? cache_s2 : GGML_HRX_GDN_S * GGML_HRX_GDN_S * n_heads,
         },
         { q, k, v, tp, states, rows, slots, node, z, w, out });
 }
@@ -184,7 +197,7 @@ static bool ggml_hrx_gdn_run(ggml_backend_hrx_context * ctx, const ggml_tensor *
     const int64_t n_seqs   = v->ne[3];
 
     if (ggml_hrx_gdn_chunk_ok(ctx, node, n_slots)) {
-        return ggml_hrx_gdn_chunk_run(ctx, node, cache, gather);
+        return ggml_hrx_gdn_chunk_run(ctx, node, cache, cache_s2, gather);
     }
 
     int64_t qs[GGML_MAX_DIMS];
@@ -284,7 +297,7 @@ static bool ggml_hrx_gdn_view_of_outputs(const ggml_tensor * t, size_t attn_byte
 
 // The input state is GET_ROWS(states, ids) of one sequence that only this node reads: the kernel gathers the row itself. The
 // slots may overlap this row. Each lane or four-lane group reads its part before overwriting it.
-static bool ggml_hrx_gdn_gather_match(const ggml_cgraph * g, int i, ggml_hrx_gdn_cache_match & mt) {
+static bool ggml_hrx_gdn_gather_match(const ggml_backend_hrx_context * ctx, const ggml_cgraph * g, int i, ggml_hrx_gdn_cache_match & mt) {
     const ggml_tensor * node  = g->nodes[i];
     const ggml_tensor * state = node->src[5];
     const ggml_tensor * gr    = state->view_src != nullptr ? state->view_src : state;
@@ -304,7 +317,8 @@ static bool ggml_hrx_gdn_gather_match(const ggml_cgraph * g, int i, ggml_hrx_gdn
         return false;
     }
     // Nothing but this node reads the row, and nothing between the GET_ROWS and this node writes the states or the ids.
-    for (int k = j + 1; k < g->n_nodes; ++k) {
+    const int k_end = std::max(i, ggml_hrx_last_ref(ctx, g, gr));
+    for (int k = j + 1; k <= k_end; ++k) {
         const ggml_tensor * t = g->nodes[k];
         if (k != i && !ggml_op_is_empty(t->op) && !ggml_is_empty(t)) {
             for (int s = 0; s < GGML_MAX_SRC; ++s) {
@@ -466,7 +480,7 @@ static bool ggml_hrx_gdn_cache_match_at(const ggml_backend_hrx_context * ctx, co
         return false;
     }
     const int64_t n_w = ggml_nelements(src) / (D * n_seqs);
-    if (n_w < 1 || n_w > K || n_w > n_tokens || ggml_nelements(cpy) != ggml_nelements(src)) {
+    if (n_w < 1 || n_w > K || n_w > n_tokens || (ggml_hrx_gdn_stride(node) > 1 && n_w != K) || ggml_nelements(cpy) != ggml_nelements(src)) {
         return false;
     }
     // Slot w of sequence b starts at (w * n_seqs + b) * D in both views. The cache view has the same logical shape.
@@ -480,7 +494,8 @@ static bool ggml_hrx_gdn_cache_match_at(const ggml_backend_hrx_context * ctx, co
     }
     // Nothing else reads the state slots of the node output: its readers are views, and each view other than src stays below the slots.
     int n_views = 0;
-    for (int k = i + 1; k < g->n_nodes; ++k) {
+    const int k_end = ggml_hrx_last_ref(ctx, g, node);
+    for (int k = i + 1; k <= k_end; ++k) {
         const ggml_tensor * t = g->nodes[k];
         if (t->view_src == node && ggml_op_is_empty(t->op)) {
             ++n_views;
@@ -504,7 +519,7 @@ static bool ggml_hrx_gdn_cache_match_at(const ggml_backend_hrx_context * ctx, co
         return false;
     }
     // Keep GET_ROWS if the gather kernel is unavailable.
-    if (ggml_hrx_gdn_gather_match(g, i, mt) && ggml_hrx_gdn_kernel(ctx, true, true, false) == nullptr) {
+    if (ggml_hrx_gdn_gather_match(ctx, g, i, mt) && ggml_hrx_gdn_kernel(ctx, true, true, false) == nullptr) {
         mt.gather = -1;
     }
     if (!ggml_hrx_gdn_chunk_ok(ctx, node, n_w) || !ggml_hrx_gdn_l2_match(ctx, g, i, mt)) {
@@ -543,7 +558,7 @@ bool ggml_hrx_gdn_can_pack(ggml_backend_hrx_context * ctx, const ggml_cgraph * g
         }
     }
     const auto * gather = mt.gather >= 0 ? g->nodes[mt.gather] : nullptr;
-    return ggml_hrx_gdn_chunk_run(ctx, node, mt.cpy, gather, mt.qk_raw, mt.l2_eps, &mt.gate, true, true);
+    return ggml_hrx_gdn_chunk_run(ctx, node, mt.cpy, mt.s2, gather, mt.qk_raw, mt.l2_eps, &mt.gate, true, true);
 }
 
 int ggml_hrx_fuse_gated_delta_net_cache(ggml_backend_hrx_context * ctx, const ggml_cgraph * cgraph, int i, std::vector<int> * absorbed) {
@@ -567,7 +582,7 @@ int ggml_hrx_fuse_gated_delta_net_cache(ggml_backend_hrx_context * ctx, const gg
     ctx->dispatch_writes = &writes;
     const ggml_tensor * gather = mt.gather >= 0 ? cgraph->nodes[mt.gather] : nullptr;
     const bool chunk = mt.qk_raw[0] != nullptr || mt.gate.out != nullptr;
-    const bool ok = chunk ? ggml_hrx_gdn_chunk_run(ctx, cgraph->nodes[i], mt.cpy, gather, mt.qk_raw[0] != nullptr ? mt.qk_raw : nullptr, mt.l2_eps,
+    const bool ok = chunk ? ggml_hrx_gdn_chunk_run(ctx, cgraph->nodes[i], mt.cpy, mt.s2, gather, mt.qk_raw[0] != nullptr ? mt.qk_raw : nullptr, mt.l2_eps,
                                                    mt.gate.out != nullptr ? &mt.gate : nullptr, ggml_hrx_gdn_packed(ctx, i)) :
                             ggml_hrx_gdn_run(ctx, cgraph->nodes[i], mt.cpy, mt.n_slots, mt.s1, mt.s2, gather);
     if (!ok) {

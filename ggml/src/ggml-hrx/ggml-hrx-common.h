@@ -141,6 +141,12 @@ struct ggml_backend_hrx_context {
     ggml_hrx_stage                     out_stage;
     // Packed V of the first v_stage_kv cache rows at v_stage_src. Valid within one pass, as ggml_hrx_v_keep planned.
     ggml_hrx_stage                     v_stage;
+    ggml_hrx_stage                     k_stage; // packed K of the same rows
+    // For ggml_hc_combine_pair: reciprocal RMS of each stream of hc_inv_src, F16 tiles of the block output hc_block_src
+    ggml_hrx_stage                     hc_inv;
+    const ggml_tensor *                hc_inv_src = nullptr;
+    ggml_hrx_stage                     hc_block;
+    const ggml_tensor *                hc_block_src = nullptr;
     const void *                       v_stage_src = nullptr;
     int64_t                            v_stage_kv = 0;
     // Offset (in halves) of the expert rows that the next HC combine sums. Valid only between the two fusions of ggml_hrx_moe_deferred.
@@ -187,6 +193,7 @@ struct ggml_backend_hrx_context {
     };
     std::map<const void *, graph_cache> graphs;
     bool                                graphs_failed = false; // A recording failed. Do not try again.
+    bool                                record_ahead  = false; // Record a changed graph right after its direct run (ggml_backend_hrx_set_record_ahead).
     // While a graph is recorded, dispatches go here (ggml-hrx-graph.h).
     struct ggml_hrx_graph_rec *         rec           = nullptr;
     // Tensors that the next dispatches write, in addition to cur_node. Set it on paths that run several nodes.

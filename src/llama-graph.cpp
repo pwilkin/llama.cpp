@@ -4490,6 +4490,19 @@ void llm_graph_context::build_conv_state_store(
                 row_size, cell_offs);
 
         ggml_build_forward_expand(gf, ggml_cpy(ctx0, last, cell));
+
+        // the window after the first n_snap tokens, see llama_memory_recurrent::snapshot_len()
+        const int64_t n_snap = cparams.rs_snapshot ? llama_memory_recurrent::snapshot_len(n_seqs, n) : 0;
+        if (n_snap > 0) {
+            last = ggml_view_3d(ctx0, conv_x,
+                    n_cols, channels, n_seqs,
+                    conv_x->nb[1], conv_x->nb[2],
+                    ggml_row_size(conv_x->type, n_snap));
+            cell = ggml_view_2d(ctx0, s,
+                    n_cols*channels, n_seqs,
+                    row_size, cell_offs + (size_t) cparams.n_rs_seq*mctx_cur->get_size()*row_size);
+            ggml_build_forward_expand(gf, ggml_cpy(ctx0, last, cell));
+        }
         return;
     }
 

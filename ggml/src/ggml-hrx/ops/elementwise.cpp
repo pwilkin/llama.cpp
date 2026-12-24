@@ -310,6 +310,12 @@ static const ggml_tensor * ggml_hrx_attn_gate_strip_node(const ggml_tensor * par
 static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hrx_attn_gate_match & mt,
                                      const ggml_tensor * stage, const ggml_tensor * mm, ggml_hrx_kernel * proj,
                                      const std::vector<const ggml_tensor *> & parts) {
+    const ggml_tensor * dst = mm ? mm : mt.y;
+    if (mm && ggml_hrx_hc_tiles_wanted(ctx, mm)) {
+        dst  = ggml_hrx_hc_tiles(ctx, mt.n);
+        proj = ggml_hrx_qsa_proj_out_kernel(ctx, true);
+        ctx->hc_block_src = mm;
+    }
     ggml_hrx_kernel_desc desc;
     desc.file   = "fused/attn_gate_f32.loom";
     desc.symbol = mt.n > 1 ? "ggml_attn_gate_rows_f32" : "ggml_attn_gate_f32";
@@ -319,7 +325,7 @@ static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hr
     }
     const bool tiles256 = proj && ggml_hrx_qsa_proj_on(ctx);
     const int64_t pitch = proj ? ggml_hrx_attn_stage_pitch(ctx, mt.e) : mt.y_s1;
-    const std::vector<const ggml_tensor *> writes = { mm ? mm : mt.y };
+    const std::vector<const ggml_tensor *> writes = { dst };
     ctx->dispatch_writes = &writes;
     bool ok = true;
     if (!parts.empty()) {
@@ -353,7 +359,7 @@ static bool ggml_hrx_attn_gate_run(ggml_backend_hrx_context * ctx, const ggml_hr
                 { mt.e, mt.gate_s1, mt.x_s1, mt.y_s1 }, { mt.gate, mt.x, mt.y });
     }
     const bool ready = ok && (!proj || (tiles256 ?
-        ggml_hrx_dispatch(ctx, proj, { 2048 / 256, mt.n }, { mt.e, 2048, mt.n, pitch, ggml_nelements(mm) }, { mm->src[0], stage, mm }) :
+        ggml_hrx_dispatch(ctx, proj, { 2048 / 256, mt.n }, { mt.e, 2048, mt.n, pitch, ggml_nelements(mm) }, { mm->src[0], stage, dst }) :
         ggml_hrx_dispatch(ctx, proj, { 2048, mt.n }, { mt.e, 2048, mt.n, ggml_nelements(mm) }, { mm->src[0], stage, mm })));
     ctx->dispatch_writes = nullptr;
     return ready;
@@ -389,7 +395,8 @@ int ggml_hrx_fuse_attn_gate_fa_reduce(ggml_backend_hrx_context * ctx, const ggml
         return -1;
     }
     int reads = 0;
-    for (int k = fi + 1; k < cgraph->n_nodes; ++k) {
+    const int k_end = ggml_hrx_last_ref(ctx, cgraph, fa);
+    for (int k = fi + 1; k <= k_end; ++k) {
         const ggml_tensor * n = cgraph->nodes[k];
         if (ggml_is_empty(n) || ggml_op_is_empty(n->op) || (n->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
             continue;
