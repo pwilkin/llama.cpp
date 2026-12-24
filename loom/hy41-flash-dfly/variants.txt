@@ -1,8 +1,7 @@
 mtp3 ../hy41-flash
 dfly3 .
-dfly4 . depth=4
-dfly5 . depth=5
-dfly5-50 . depth=5 stop=0.5 drop=0.45
-dfly7 . depth=7
+dfly4 . depth=4 stop=0.3
+dfly5-20 . depth=5 stop=0.2 drop=0.2
+dfly5-40 . depth=5 stop=0.4 drop=0.4
 dfly7-20 . depth=7 stop=0.2 drop=0.2
-dfly7-50 . depth=7 stop=0.5 drop=0.45
+dfly7-40 . depth=7 stop=0.4 drop=0.4

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Changes drafting settings of an installed card. usage: set.py CARD [depth=1..7] [stop=P] [drop=P]
-stop: no draft is verified after one whose running confidence is below P; drop: a last draft below P is not verified either"""
+stop: no draft is verified after one whose running confidence is below P; drop: a draft below P is not verified either"""
 import json
 import re
 import sys
