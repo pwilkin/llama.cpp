@@ -18,6 +18,8 @@ Weights origin for the 4-bit build:
 
 `Hy4.1-flash-SPARK-4Bit.gguf` is 162.5 GB. Its experts are NVFP4 in 41 of 42 layers (Q8_0 in the other). `per_layer_token_embd` is 67 GB of that, so a 128 GB machine must read this table from disk on demand.
 
+The DevLab Strix Halo runner has 124 GiB of RAM and a 100 GiB GTT limit. Without the table, SPARK-4Bit needs 88.7 GiB, which leaves about 11 GiB for the KV cache and scratch buffers. Q4_K_M needs 97.8 GiB, which leaves about 2 GiB.
+
 Run it on a DevLab Strix Halo:
 
 ```sh

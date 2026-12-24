@@ -48,8 +48,6 @@ jobs:
     timeout-minutes: 360
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN_CI }}
-      WORK: ${{ github.workspace }}/../loom-card-${{ github.run_id }}
-      OUT: ${{ github.workspace }}/../loom-card-${{ github.run_id }}/out
 
     steps:
       - name: Checkout
@@ -57,10 +55,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Create work directory
+        run: |
+          mkdir -p "$RUNNER_TEMP/loom-card/out"
+          echo "WORK=$RUNNER_TEMP/loom-card" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/loom-card/out" >> "$GITHUB_ENV"
+
       - name: Report environment
         run: |
           set +e
-          mkdir -p "$OUT"
           {
             git log --oneline -1
             uname -a
