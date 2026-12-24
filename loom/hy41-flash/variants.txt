@@ -1,0 +1,6 @@
+base variants/base
+noskip variants/noskip
+new .
+base2 variants/base
+noskip2 variants/noskip
+new2 .
