@@ -65005,7 +65005,7 @@ command.def public @llm_as_propose() launch(%w_embed: buffer, %w_head: buffer, %
   %ix33 = index.constant 33 : index
   %w_blk_2_attn_sinks = command.parameter %w_dfly, "blk.2.attn_sinks.weight" : view<32xf32>
   %w_blk_2_attn_v_b = command.parameter %w_dfly, "blk.2.attn_v_b.weight" : view<4456448xi8>
-  %w_blk_2_attn_output = command.parameter %w_dfly, "blk.2.attn_output.weight" : view<53477376xi8>
+  %w_blk_2_attn_output = command.parameter %w_dfly, "blk.2.attn_output.weight" : view<26738688xi8>
   %w_blk_2_post_attention_norm = command.parameter %w_dfly, "blk.2.post_attention_norm.weight" : view<3072xf32>
   %w_blk_2_ffn_norm = command.parameter %w_dfly, "blk.2.ffn_norm.weight" : view<3072xf32>
   %w_blk_2_ffn_gate = command.parameter %w_dfly, "blk.2.ffn_gate.weight" : view<30081024xi8>
@@ -65023,7 +65023,7 @@ command.def public @llm_as_propose() launch(%w_embed: buffer, %w_head: buffer, %
   %ix37 = index.constant 37 : index
   %w_blk_3_attn_sinks = command.parameter %w_dfly, "blk.3.attn_sinks.weight" : view<32xf32>
   %w_blk_3_attn_v_b = command.parameter %w_dfly, "blk.3.attn_v_b.weight" : view<4456448xi8>
-  %w_blk_3_attn_output = command.parameter %w_dfly, "blk.3.attn_output.weight" : view<53477376xi8>
+  %w_blk_3_attn_output = command.parameter %w_dfly, "blk.3.attn_output.weight" : view<26738688xi8>
   %w_blk_3_post_attention_norm = command.parameter %w_dfly, "blk.3.post_attention_norm.weight" : view<3072xf32>
   %w_blk_3_ffn_norm = command.parameter %w_dfly, "blk.3.ffn_norm.weight" : view<3072xf32>
   %w_blk_3_ffn_gate = command.parameter %w_dfly, "blk.3.ffn_gate.weight" : view<30081024xi8>
@@ -65041,7 +65041,7 @@ command.def public @llm_as_propose() launch(%w_embed: buffer, %w_head: buffer, %
   %ix41 = index.constant 41 : index
   %w_blk_4_attn_sinks = command.parameter %w_dfly, "blk.4.attn_sinks.weight" : view<32xf32>
   %w_blk_4_attn_v_b = command.parameter %w_dfly, "blk.4.attn_v_b.weight" : view<4456448xi8>
-  %w_blk_4_attn_output = command.parameter %w_dfly, "blk.4.attn_output.weight" : view<53477376xi8>
+  %w_blk_4_attn_output = command.parameter %w_dfly, "blk.4.attn_output.weight" : view<26738688xi8>
   %w_blk_4_post_attention_norm = command.parameter %w_dfly, "blk.4.post_attention_norm.weight" : view<3072xf32>
   %w_blk_4_ffn_norm = command.parameter %w_dfly, "blk.4.ffn_norm.weight" : view<3072xf32>
   %w_blk_4_ffn_gate = command.parameter %w_dfly, "blk.4.ffn_gate.weight" : view<30081024xi8>
@@ -65606,18 +65606,18 @@ command.def public @llm_as_propose() launch(%w_embed: buffer, %w_head: buffer, %
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_2_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+          kernel.launch @g_gemm_q8_0_store_m256[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_2_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_2_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+          kernel.launch @g_gemm_q8_0_store_m128[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_2_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_2_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_gemm_q8_0_store[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_2_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_2_attn_output, %y) : [index, index](index, index, i32, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_2_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_2_attn_output, %y) : [index, index](index, index, i32, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_2_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       }
     }
   kernel.launch @g_hy_join[%t](%t, %x, %y, %w_blk_2_post_attention_norm, %w_blk_2_ffn_norm, %h) : [index](index, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
@@ -65759,18 +65759,18 @@ command.def public @llm_as_propose() launch(%w_embed: buffer, %w_head: buffer, %
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_3_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+          kernel.launch @g_gemm_q8_0_store_m256[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_3_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_3_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+          kernel.launch @g_gemm_q8_0_store_m128[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_3_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_3_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_gemm_q8_0_store[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_3_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_3_attn_output, %y) : [index, index](index, index, i32, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_3_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_3_attn_output, %y) : [index, index](index, index, i32, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_3_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       }
     }
   kernel.launch @g_hy_join[%t](%t, %x, %y, %w_blk_3_post_attention_norm, %w_blk_3_ffn_norm, %h) : [index](index, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
@@ -65912,18 +65912,18 @@ command.def public @llm_as_propose() launch(%w_embed: buffer, %w_head: buffer, %
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_4_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+          kernel.launch @g_gemm_q8_0_store_m256[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_4_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_4_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+          kernel.launch @g_gemm_q8_0_store_m128[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_4_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_4_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_gemm_q8_0_store[%tp, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_4_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_4_attn_output, %y) : [index, index](index, index, i32, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_4_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_4_attn_output, %y) : [index, index](index, index, i32, buffer, view<53477376xi8>, buffer)
+        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_4_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       }
     }
   kernel.launch @g_hy_join[%t](%t, %x, %y, %w_blk_4_post_attention_norm, %w_blk_4_ffn_norm, %h) : [index](index, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
