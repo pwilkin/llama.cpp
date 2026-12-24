@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run a Loom card and/or llama.cpp on the same GGUF, one model in memory at a time.
-# usage: run-card.sh probe|card|llama|card+llama|llama-variants
+# usage: run-card.sh probe|card|profile|llama|card+llama|llama-variants
 set -euo pipefail
 
-mode=${1:?usage: run-card.sh probe|card|llama|card+llama|llama-variants}
+mode=${1:?usage: run-card.sh probe|card|profile|llama|card+llama|llama-variants}
 here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
@@ -114,9 +114,20 @@ run_card() {
     done
     [ "$state" = ready ] || fail "loom-serve not ready after $LOAD_TIMEOUT s" "$OUT/loom-serve.log"
 
-    python3 "$here/client.py" run "$url" "$OUT/loom.json" --check || fail "Loom requests failed" "$OUT/loom-serve.log"
+    curl -s "$url/metrics" > "$OUT/loom-metrics-ready.txt"
+    # shellcheck disable=SC2086
+    python3 "$here/client.py" run "$url" "$OUT/loom.json" --check ${CLIENT_ARGS:-} || fail "Loom requests failed" "$OUT/loom-serve.log"
     curl -s "$url/v1/status" > "$OUT/loom-status.json"
+    curl -s "$url/metrics" > "$OUT/loom-metrics.txt"
     stop_server
+}
+
+# device time per kernel of one short decode run (the profiler slows the server down, so the speeds of this mode are not results)
+profile_card() {
+    SERVE_ARGS+=" --device_profiling_mode=dispatch-events,executable-metadata --device_profiling_flush_interval_ms=5 --print_device_statistics"
+    CLIENT_ARGS="--only capital,code,polish --once"
+    run_card
+    python3 "$here/proftab.py" "$OUT/loom-serve.log" "$(jq '[.requests[].completion_tokens] | add' "$OUT/loom.json")" 80 | tee "$OUT/profile.txt"
 }
 
 find_gguf() {
@@ -199,6 +210,7 @@ install_sdk
 case $mode in
     probe) ;;
     card) run_card ;;
+    profile) profile_card ;;
     llama) run_llama ;;
     card+llama) run_card; run_llama ;;
     llama-variants) run_variants ;;

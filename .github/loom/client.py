@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.request
@@ -56,6 +57,17 @@ def request(url, model, prompt, max_tokens):
     }
 
 
+def draft_counts(url):
+    """[proposed, accepted] draft tokens so far, None on a server without these loom-serve metrics"""
+    try:
+        with urllib.request.urlopen(f"{url}/metrics", timeout=60) as res:
+            text = res.read().decode()
+    except OSError:
+        return None
+    found = [re.search(rf'field="{f}"[^}}]*}} (\S+)', text) for f in ("draft_proposed_tokens", "draft_accepted_inputs")]
+    return [float(m[1]) for m in found] if all(found) else None
+
+
 def run(args):
     with urllib.request.urlopen(f"{args.url}/v1/models", timeout=60) as res:
         model = json.load(res)["data"][0]["id"]
@@ -66,9 +78,16 @@ def run(args):
     result = {"model": model, "first_request_s": time.monotonic() - start, "requests": {}}
 
     errors = []
-    for name, prompt in PROMPTS.items():
+    for name in args.only.split(","):
+        prompt = PROMPTS[name]
+        before = draft_counts(args.url)
         row = request(args.url, model, prompt, args.max_tokens)
-        row["repeat_identical"] = request(args.url, model, prompt, args.max_tokens)["text"] == row["text"]
+        after = draft_counts(args.url)
+        if before and after:
+            proposed, accepted = (b - a for a, b in zip(before, after))
+            row["draft_proposed"], row["draft_accepted"] = proposed, accepted
+            row["tokens_per_pass"] = row["completion_tokens"] / max(1, row["completion_tokens"] - accepted)
+        row["repeat_identical"] = args.once or request(args.url, model, prompt, args.max_tokens)["text"] == row["text"]
         result["requests"][name] = row
         print(f"{name}: {json.dumps(row, ensure_ascii=False)}", flush=True)
         if not row["text"].strip():
@@ -89,15 +108,19 @@ def fmt(value, digits=1):
     return "-" if value is None else f"{value:.{digits}f}" if isinstance(value, float) else str(value)
 
 
+def drafts(r):
+    return f"{r['draft_accepted']:.0f}/{r['draft_proposed']:.0f}" if r.get("draft_proposed") else "-"
+
+
 def report(args):
     found = {name: json.loads((args.dir / f"{name}.json").read_text()) for name in ("loom", "llama") if (args.dir / f"{name}.json").exists()}
     if not found:
         print("No requests were run.")
         return 0
-    print("| engine | prompt | prompt tokens | reply tokens | TTFT s | decode tok/s | repeat identical |\n|---|---|---|---|---|---|---|")
+    print("| engine | prompt | prompt tokens | reply tokens | TTFT s | decode tok/s | drafts accepted | tokens per pass | repeat identical |\n|---|---|---|---|---|---|---|---|---|")
     for engine, result in found.items():
         for name, r in result["requests"].items():
-            print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(r['ttft_s'], 2)} | {fmt(r['decode_tok_s'])} | {r['repeat_identical']} |")
+            print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(r['ttft_s'], 2)} | {fmt(r['decode_tok_s'])} | {drafts(r)} | {fmt(r.get('tokens_per_pass'), 2)} | {r['repeat_identical']} |")
     if len(found) == 2:
         print("\n| prompt | Loom vs llama.cpp |\n|---|---|")
         for name, r in found["loom"]["requests"].items():
@@ -115,6 +138,8 @@ p.add_argument("url")
 p.add_argument("output")
 p.add_argument("--max-tokens", type=int, default=128)
 p.add_argument("--check", action="store_true", help="exit 1 when a reply check fails")
+p.add_argument("--only", default=",".join(PROMPTS), help="comma-separated prompt names")
+p.add_argument("--once", action="store_true", help="send every prompt once: no repeat check")
 p.set_defaults(func=run)
 p = sub.add_parser("report")
 p.add_argument("dir", type=Path)
