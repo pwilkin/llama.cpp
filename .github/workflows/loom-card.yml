@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: 'probe = machine and SDK only, card = Loom, card-variants = Loom with every setup in the variants.txt of the card, profile = device time per kernel, llama = llama.cpp reference, llama-variants = one request per llama.cpp setup'
+        description: 'probe = machine and SDK only, card = Loom, card-variants = Loom with every setup in the variants.txt of the card, profile = device time per kernel, profile-prefill = the same for one long prompt, llama = llama.cpp reference, llama-variants = one request per llama.cpp setup'
         required: true
         default: 'probe'
         type: choice
-        options: [probe, card, card-variants, profile, llama, card+llama, llama-variants]
+        options: [probe, card, card-variants, profile, profile-prefill, llama, card+llama, llama-variants]
       card:
         description: 'Card directory on this branch, or huggingface:OWNER/REPO[@REVISION]'
         required: false

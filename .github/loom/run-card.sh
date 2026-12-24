@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run a Loom card and/or llama.cpp on the same GGUF, one model in memory at a time.
-# usage: run-card.sh probe|card|card-variants|profile|llama|card+llama|llama-variants
+# usage: run-card.sh probe|card|card-variants|profile|profile-prefill|llama|card+llama|llama-variants
 set -euo pipefail
 
-mode=${1:?usage: run-card.sh probe|card|card-variants|profile|llama|card+llama|llama-variants}
+mode=${1:?usage: run-card.sh probe|card|card-variants|profile|profile-prefill|llama|card+llama|llama-variants}
 here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
@@ -162,12 +162,12 @@ run_card_variants() {
     [ -z "$failed" ] || fail "failed variants:$failed"
 }
 
-# device time per kernel of one short decode run (the profiler slows the server down, so the speeds of this mode are not results)
+# device time per kernel; $1 = client options, $2 = the token count to divide by (the profiler slows the server down, so the speeds of this mode are not results)
 profile_card() {
     SERVE_ARGS+=" --device_profiling_mode=dispatch-events,executable-metadata --device_profiling_flush_interval_ms=5 --print_device_statistics"
-    CLIENT_ARGS="--only capital,code,polish --once"
+    CLIENT_ARGS=$1
     run_card
-    python3 "$here/proftab.py" "$OUT/loom-serve.log" "$(jq '[.requests[].completion_tokens] | add' "$OUT/loom.json")" 80 | tee "$OUT/profile.txt"
+    python3 "$here/proftab.py" "$OUT/loom-serve.log" "$(jq "[.requests[].$2] | add" "$OUT/loom.json")" 80 | tee "$OUT/profile.txt"
 }
 
 find_gguf() {
@@ -251,7 +251,8 @@ case $mode in
     probe) ;;
     card) run_card ;;
     card-variants) run_card_variants ;;
-    profile) profile_card ;;
+    profile) profile_card "--only capital,code,polish --once" completion_tokens ;;
+    profile-prefill) profile_card "--only document --once --max-tokens 8" prompt_tokens ;;
     llama) run_llama ;;
     card+llama) run_card; run_llama ;;
     llama-variants) run_variants ;;
