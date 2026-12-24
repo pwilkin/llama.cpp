@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
 PRESET=${PRESET:-}
-GGUF=${GGUF:-AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-SPARK-4Bit.gguf}
+GGUF=${GGUF:-AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-Q4_K_M-00001-of-00002.gguf}
 SDK=${SDK:-0.3.0}
 SERVE_ARGS=${SERVE_ARGS:---pool_backing=fixed}
 LLAMA_SERVER=${LLAMA_SERVER:-build/bin/llama-server}

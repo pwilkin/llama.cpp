@@ -4,7 +4,7 @@ Put the card here: `model.json` (with `model.json.lock`), `program/`, the tokeni
 
 Kernel tests: `test/run.sh` runs if it is executable (`$LOOM_BIN` holds the SDK tools). Otherwise every `test/*.loom` runs through `loom-test --device=amdgpu`.
 
-Weights origin for the 4-bit build:
+Weights origin:
 
 ```json
 "origins": {
@@ -16,9 +16,9 @@ Weights origin for the 4-bit build:
 }
 ```
 
-`Hy4.1-flash-SPARK-4Bit.gguf` is 162.5 GB. Its experts are NVFP4 in 41 of 42 layers (Q8_0 in the other). `per_layer_token_embd` is 67 GB of that, so a 128 GB machine must read this table from disk on demand.
+The card uses `Hy4.1-flash-Q4_K_M` (two shards, 168.3 GB). The second shard is only `per_layer_token_embd` (63.4 GB), and a 128 GB machine must read this table from disk on demand.
 
-The DevLab Strix Halo runner has 124 GiB of RAM and a 100 GiB GTT limit. Without the table, SPARK-4Bit needs 88.7 GiB, which leaves about 11 GiB for the KV cache and scratch buffers. Q4_K_M needs 97.8 GiB, which leaves about 2 GiB.
+The DevLab Strix Halo runner has 124 GiB of RAM and a 100 GiB GTT limit. The first shard needs 97.8 GiB, and 7.0 GiB of that is the MTP layer (`blk.42`, BF16). Without MTP the weights need 90.8 GiB, which leaves about 9 GiB for the KV cache and scratch buffers.
 
 Run it on a DevLab Strix Halo:
 
