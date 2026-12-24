@@ -1563,7 +1563,8 @@ void llama_model_loader::done_getting_tensors(bool partial) const {
     }
     for (const auto & it : ctx_map) {
         for (ggml_tensor * t = ggml_get_first_tensor(it.second.get()); t; t = ggml_get_next_tensor(it.second.get(), t)) {
-            if (!ggml_needs_scale(t->type)) {
+            // tables that are only read by row take no scale, e.g. the hy_v4_flash engram table, whose rows are normalized after the lookup
+            if (!ggml_needs_scale(t->type) || !matmul_weight_bufts.count(ggml_get_name(t))) {
                 continue;
             }
             std::string scale_name = ggml_get_name(t);
