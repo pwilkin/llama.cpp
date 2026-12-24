@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run a Loom card and/or llama.cpp on the same GGUF, one model in memory at a time.
-# usage: run-card.sh probe|card|profile|llama|card+llama|llama-variants
+# usage: run-card.sh probe|card|card-variants|profile|llama|card+llama|llama-variants
 set -euo pipefail
 
-mode=${1:?usage: run-card.sh probe|card|profile|llama|card+llama|llama-variants}
+mode=${1:?usage: run-card.sh probe|card|card-variants|profile|llama|card+llama|llama-variants}
 here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
@@ -82,52 +82,78 @@ run_kernel_tests() {
     fi
 }
 
-run_card() {
-    local source=$CARD state
+fetch_card() {
+    local source=$CARD
     if [ -d "$CARD" ]; then
         [ -f "$CARD/model.json" ] || fail "no model.json in $CARD"
+        source=$CARD/model.json
         if [ -x "$CARD/prepare.sh" ]; then
             # makes parameter files that are too large for the repository, in a copy of the card
             cp -r "$CARD" "$WORK/card-source"
-            CARD=$WORK/card-source
-            source=$CARD/model.json
+            source=$WORK/card-source/model.json
             "$venv/bin/pip" install -q numpy
-            "$CARD/prepare.sh" "$CARD" "$venv/bin/python" 2>&1 | tee "$OUT/prepare.log"
+            "$CARD/prepare.sh" "$WORK/card-source" "$venv/bin/python" 2>&1 | tee "$OUT/prepare.log"
         fi
         run_kernel_tests "$CARD"
-        source=$CARD/model.json
     fi
 
     "$venv/bin/loom-fetch" "$source" ${PRESET:+--preset="$PRESET"} --no-input --cache="$WORK/fetch-cache" --output="$WORK/card" 2>&1 | tee "$OUT/fetch.log"
     cp "$WORK/card/model.json" "$OUT/"
+}
 
+# serves $WORK/card and runs the requests; $1 = suffix of the output files
+serve_card() {
+    local tag=${1:-} state=
     # shellcheck disable=SC2086
-    "$venv/bin/loom-serve" --model="$WORK/card" --device='amdgpu://?completion_spin_ns=4294967295' --listen="127.0.0.1:$port" $SERVE_ARGS > "$OUT/loom-serve.log" 2>&1 &
+    "$venv/bin/loom-serve" --model="$WORK/card" --device='amdgpu://?completion_spin_ns=4294967295' --listen="127.0.0.1:$port" $SERVE_ARGS > "$OUT/loom-serve$tag.log" 2>&1 &
     server_pid=$!
-    sample_memory > "$OUT/loom-memory.log" &
+    sample_memory > "$OUT/loom-memory$tag.log" &
     sampler_pid=$!
 
     for ((i = 0; i < LOAD_TIMEOUT; i++)); do
-        kill -0 "$server_pid" 2>/dev/null || fail "loom-serve exited" "$OUT/loom-serve.log"
+        kill -0 "$server_pid" 2>/dev/null || fail "loom-serve exited" "$OUT/loom-serve$tag.log"
         state=$(curl -s -m 5 "$url/v1/status" | jq -r '[.data[].loom.registration] | join(",")' 2>/dev/null || true)
         case $state in
             ready) break ;;
             *failed*)
-                curl -s "$url/v1/status" > "$OUT/loom-status.json"
-                jq '.data[].loom | {error, diagnostics: .compilation.diagnostics}' "$OUT/loom-status.json" >&2
+                curl -s "$url/v1/status" > "$OUT/loom-status$tag.json"
+                jq '.data[].loom | {error, diagnostics: .compilation.diagnostics}' "$OUT/loom-status$tag.json" >&2
                 fail "the card did not register"
                 ;;
         esac
         sleep 1
     done
-    [ "$state" = ready ] || fail "loom-serve not ready after $LOAD_TIMEOUT s" "$OUT/loom-serve.log"
+    [ "$state" = ready ] || fail "loom-serve not ready after $LOAD_TIMEOUT s" "$OUT/loom-serve$tag.log"
 
-    curl -s "$url/metrics" > "$OUT/loom-metrics-ready.txt"
+    curl -s "$url/metrics" > "$OUT/loom-metrics-ready$tag.txt"
     # shellcheck disable=SC2086
-    python3 "$here/client.py" run "$url" "$OUT/loom.json" --check ${CLIENT_ARGS:-} || fail "Loom requests failed" "$OUT/loom-serve.log"
-    curl -s "$url/v1/status" > "$OUT/loom-status.json"
-    curl -s "$url/metrics" > "$OUT/loom-metrics.txt"
+    python3 "$here/client.py" run "$url" "$OUT/loom$tag.json" --check ${CLIENT_ARGS:-} || fail "Loom requests failed" "$OUT/loom-serve$tag.log"
+    curl -s "$url/v1/status" > "$OUT/loom-status$tag.json"
+    curl -s "$url/metrics" > "$OUT/loom-metrics$tag.txt"
     stop_server
+}
+
+run_card() {
+    fetch_card
+    serve_card
+}
+
+# the card, then the same weights with other programs or settings: variants.txt has a line "NAME DIRECTORY" per variant, whose files replace the ones of the card
+run_card_variants() {
+    local name dir failed=
+    [ -f "$CARD/variants.txt" ] || fail "no variants.txt in $CARD"
+    fetch_card
+    mv "$WORK/card" "$WORK/card-base"
+    while read -r name dir; do
+        rm -rf "$WORK/card"
+        cp -al "$WORK/card-base" "$WORK/card"
+        (cd "$CARD/$dir" && find . -type f \( -name '*.loom' -o -name model.json -o -name llm_config.json \) -not -path './variants/*') | while read -r f; do
+            cp --remove-destination "$CARD/$dir/$f" "$WORK/card/$f"
+        done
+        echo "== variant $name"
+        (trap stop_server EXIT; serve_card "-$name") || failed+=" $name"
+    done < "$CARD/variants.txt"
+    [ -z "$failed" ] || fail "failed variants:$failed"
 }
 
 # device time per kernel of one short decode run (the profiler slows the server down, so the speeds of this mode are not results)
@@ -218,6 +244,7 @@ install_sdk
 case $mode in
     probe) ;;
     card) run_card ;;
+    card-variants) run_card_variants ;;
     profile) profile_card ;;
     llama) run_llama ;;
     card+llama) run_card; run_llama ;;

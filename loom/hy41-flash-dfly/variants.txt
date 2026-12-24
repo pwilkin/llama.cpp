@@ -1,0 +1,4 @@
+mtp3 ../hy41-flash
+dfly3 .
+dfly5 variants/depth5
+dfly7 variants/depth7

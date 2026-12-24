@@ -113,7 +113,9 @@ def drafts(r):
 
 
 def report(args):
-    found = {name: json.loads((args.dir / f"{name}.json").read_text()) for name in ("loom", "llama") if (args.dir / f"{name}.json").exists()}
+    files = [args.dir / "loom.json", args.dir / "llama.json", *sorted(args.dir.glob("loom-*.json"), key=lambda f: f.stat().st_mtime)]
+    found = {f.stem: json.loads(f.read_text()) for f in files if f.exists()}
+    found = {name: result for name, result in found.items() if "requests" in result}
     if not found:
         print("No requests were run.")
         return 0
@@ -121,7 +123,12 @@ def report(args):
     for engine, result in found.items():
         for name, r in result["requests"].items():
             print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(r['ttft_s'], 2)} | {fmt(r['decode_tok_s'])} | {drafts(r)} | {fmt(r.get('tokens_per_pass'), 2)} | {r['repeat_identical']} |")
-    if len(found) == 2:
+    if len(found) > 1 and "llama" not in found:
+        first, *others = found
+        for name in others:
+            same = [found[first]["requests"][k]["text"] == r["text"] for k, r in found[name]["requests"].items()]
+            print(f"\n{name}: {sum(same)} of {len(same)} replies are the same as with {first}")
+    if len(found) == 2 and "llama" in found and "loom" in found:
         print("\n| prompt | Loom vs llama.cpp |\n|---|---|")
         for name, r in found["loom"]["requests"].items():
             a, b = r["text"], found["llama"]["requests"][name]["text"]
