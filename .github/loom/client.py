@@ -134,7 +134,7 @@ def report(args):
             a, b = r["text"], found["llama"]["requests"][name]["text"]
             at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
             print(f"| {name} | {'identical' if a == b else f'differ from character {at} of {len(b)}'} |")
-        print("\nllama.cpp runs with unified memory here, so its speed is not a fair baseline. A difference can be a near-tie: check it before calling it a bug.")
+        print("\nA difference can be a near-tie: check it before calling it a bug.")
     return 0
 
 
