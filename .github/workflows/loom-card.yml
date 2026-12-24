@@ -38,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.card }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.card }}-${{ inputs.run }}
   cancel-in-progress: false
 
 jobs:
