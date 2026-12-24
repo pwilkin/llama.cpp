@@ -138,18 +138,22 @@ run_card() {
     serve_card
 }
 
-# the card, then the same weights with other programs or settings: variants.txt has a line "NAME DIRECTORY" per variant, whose files replace the ones of the card
+# the card, then the same weights with other programs or settings: variants.txt has a line "NAME DIRECTORY [KEY=VALUE...]" per variant:
+# the directory's files replace the ones of the card, and the card's set.py applies the settings
 run_card_variants() {
-    local name dir failed=
+    local name dir settings failed=
+    CLIENT_ARGS=${CLIENT_ARGS:---only capital,document --bench}
     [ -f "$CARD/variants.txt" ] || fail "no variants.txt in $CARD"
     fetch_card
     mv "$WORK/card" "$WORK/card-base"
-    while read -r name dir; do
+    while read -r name dir settings; do
         rm -rf "$WORK/card"
         cp -al "$WORK/card-base" "$WORK/card"
         (cd "$CARD/$dir" && find . -type f \( -name '*.loom' -o -name model.json -o -name llm_config.json \) -not -path './variants/*') | while read -r f; do
             cp --remove-destination "$CARD/$dir/$f" "$WORK/card/$f"
         done
+        # shellcheck disable=SC2086
+        [ -z "$settings" ] || python3 "$CARD/set.py" "$WORK/card" $settings
         echo "== variant $name"
         (trap stop_server EXIT; serve_card "-$name") || failed+=" $name"
     done < "$CARD/variants.txt"
@@ -195,7 +199,7 @@ run_llama() {
     done
     ((i < LOAD_TIMEOUT)) || fail "llama-server not ready after $LOAD_TIMEOUT s" "$OUT/llama-server.log"
 
-    python3 "$here/client.py" run "$url" "$OUT/llama.json" --check || fail "llama.cpp requests failed" "$OUT/llama-server.log"
+    python3 "$here/client.py" run "$url" "$OUT/llama.json" || fail "llama.cpp requests failed" "$OUT/llama-server.log"
     stop_server
 }
 

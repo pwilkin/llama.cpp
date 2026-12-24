@@ -18,9 +18,20 @@ PROMPTS = {
     "document": f"{DOC}\n\nHow many boxes does shelf {250 * 7 % 113} hold in record 250? Give the number.",
 }
 
+# longer replies without reasoning, for speed (--bench)
+BENCH = {
+    "story": "Write a long story about a lighthouse keeper.",
+    "tree": "Write a Python class for a red-black tree with insert and delete, fully commented.",
+    "cpu": "Explain in detail how a modern CPU executes an instruction.",
+    "history": "Napisz streszczenie historii Polski na 300 słów.",
+    "edit": "Rewrite this function with type hints and a docstring, and change nothing else:\n\ndef merge(a, b):\n    out = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n"
+            "        if a[i] <= b[j]:\n            out.append(a[i])\n            i += 1\n        else:\n            out.append(b[j])\n            j += 1\n    return out + a[i:] + b[j:]",
+}
 
-def request(url, model, prompt, max_tokens):
+
+def request(url, model, prompt, max_tokens, **extra):
     body = {
+        **extra,
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0,
@@ -75,19 +86,26 @@ def run(args):
     # the first request also loads the weights, so it is not measured
     start = time.monotonic()
     request(args.url, model, "Hi", 1)
-    result = {"model": model, "first_request_s": time.monotonic() - start, "requests": {}}
+    result = {"model": model, "started": time.time(), "first_request_s": time.monotonic() - start, "requests": {}}
 
     errors = []
-    for name in args.only.split(","):
-        prompt = PROMPTS[name]
+    jobs = [(name, PROMPTS[name], args.max_tokens, {}) for name in args.only.split(",")]
+    if args.bench:
+        jobs += [(name, prompt, 256, {"reasoning_effort": "none"}) for name, prompt in BENCH.items()]
+    for name, prompt, max_tokens, extra in jobs:
         before = draft_counts(args.url)
-        row = request(args.url, model, prompt, args.max_tokens)
+        row = request(args.url, model, prompt, max_tokens, **extra)
         after = draft_counts(args.url)
         if before and after:
             proposed, accepted = (b - a for a, b in zip(before, after))
             row["draft_proposed"], row["draft_accepted"] = proposed, accepted
             row["tokens_per_pass"] = row["completion_tokens"] / max(1, row["completion_tokens"] - accepted)
-        row["repeat_identical"] = args.once or request(args.url, model, prompt, args.max_tokens)["text"] == row["text"]
+        row["repeat_identical"] = True
+        if not args.once:
+            # the repeat finds everything that is read from disk on demand in the page cache
+            again = request(args.url, model, prompt, max_tokens, **extra)
+            row["repeat_identical"] = again["text"] == row["text"]
+            row["repeat_decode_tok_s"] = again["decode_tok_s"]
         result["requests"][name] = row
         print(f"{name}: {json.dumps(row, ensure_ascii=False)}", flush=True)
         if not row["text"].strip():
@@ -113,16 +131,24 @@ def drafts(r):
 
 
 def report(args):
-    files = [args.dir / "loom.json", args.dir / "llama.json", *sorted(args.dir.glob("loom-*.json"), key=lambda f: f.stat().st_mtime)]
+    files = [args.dir / "loom.json", args.dir / "llama.json", *sorted(args.dir.glob("loom-*.json"))]
     found = {f.stem: json.loads(f.read_text()) for f in files if f.exists()}
     found = {name: result for name, result in found.items() if "requests" in result}
+    found = dict(sorted(found.items(), key=lambda x: (x[0] == "llama", x[1].get("started", 0))))
     if not found:
         print("No requests were run.")
         return 0
-    print("| engine | prompt | prompt tokens | reply tokens | TTFT s | decode tok/s | drafts accepted | tokens per pass | repeat identical |\n|---|---|---|---|---|---|---|---|---|")
+    print("| engine | prompt | prompt tokens | reply tokens | TTFT s | decode tok/s | repeat tok/s | drafts accepted | tokens per pass | repeat identical |\n|---|---|---|---|---|---|---|---|---|---|")
     for engine, result in found.items():
         for name, r in result["requests"].items():
-            print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(r['ttft_s'], 2)} | {fmt(r['decode_tok_s'])} | {drafts(r)} | {fmt(r.get('tokens_per_pass'), 2)} | {r['repeat_identical']} |")
+            print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(r['ttft_s'], 2)} | {fmt(r['decode_tok_s'])} | {fmt(r.get('repeat_decode_tok_s'))} | {drafts(r)} | {fmt(r.get('tokens_per_pass'), 2)} | {r['repeat_identical']} |")
+    print("\n| engine | mean decode ms per token | on the repeat | tokens per pass | drafts accepted |\n|---|---|---|---|---|")
+    for engine, result in found.items():
+        rows = result["requests"].values()
+        mean = lambda key: sum(1000 / r[key] for r in rows if r.get(key)) / max(1, sum(1 for r in rows if r.get(key))) or None
+        proposed, accepted = (sum(r.get(key) or 0 for r in rows) for key in ("draft_proposed", "draft_accepted"))
+        out = sum(r["completion_tokens"] for r in rows)
+        print(f"| {engine} | {fmt(mean('decode_tok_s'))} | {fmt(mean('repeat_decode_tok_s'))} | {fmt(out / max(1, out - accepted), 2)} | {f'{accepted:.0f}/{proposed:.0f}' if proposed else '-'} |")
     if len(found) > 1 and "llama" not in found:
         first, *others = found
         for name in others:
@@ -147,6 +173,7 @@ p.add_argument("--max-tokens", type=int, default=128)
 p.add_argument("--check", action="store_true", help="exit 1 when a reply check fails")
 p.add_argument("--only", default=",".join(PROMPTS), help="comma-separated prompt names")
 p.add_argument("--once", action="store_true", help="send every prompt once: no repeat check")
+p.add_argument("--bench", action="store_true", help="also send the longer speed prompts")
 p.set_defaults(func=run)
 p = sub.add_parser("report")
 p.add_argument("dir", type=Path)
