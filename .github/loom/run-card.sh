@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run a Loom card and/or llama.cpp on the same GGUF, one model in memory at a time.
-# usage: run-card.sh probe|card|llama|card+llama
+# usage: run-card.sh probe|card|llama|card+llama|llama-variants
 set -euo pipefail
 
-mode=${1:?usage: run-card.sh probe|card|llama|card+llama}
+mode=${1:?usage: run-card.sh probe|card|llama|card+llama|llama-variants}
 here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
@@ -150,8 +150,49 @@ run_llama() {
     done
     ((i < LOAD_TIMEOUT)) || fail "llama-server not ready after $LOAD_TIMEOUT s" "$OUT/llama-server.log"
 
-    python3 "$here/client.py" run "$url" "$OUT/llama.json" || fail "llama.cpp requests failed" "$OUT/llama-server.log"
+    python3 "$here/client.py" run "$url" "$OUT/llama.json" --check || fail "llama.cpp requests failed" "$OUT/llama-server.log"
     stop_server
+}
+
+# usage: try_variant NAME SERVER [ENV=VALUE...] -- ARGS...   (one short greedy request, the reply goes to variants.md)
+try_variant() {
+    local name=$1 server=$2 envs=() reply
+    shift 2
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done
+    shift
+    env LD_LIBRARY_PATH="$(dirname "$server")" "${envs[@]}" "$server" -m "$model" --host 127.0.0.1 --port "$port" --jinja "${shard[@]}" -c 4096 -np 1 "$@" > "$OUT/variant-$name.log" 2>&1 &
+    server_pid=$!
+    for ((i = 0; i < 1200; i++)); do
+        kill -0 "$server_pid" 2>/dev/null || break
+        ! curl -sf -m 5 "$url/health" > /dev/null || break
+        sleep 1
+    done
+    reply=$(curl -s -m 900 "$url/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d '{"messages":[{"role":"user","content":"What is the capital of France? Answer in one word."}],"max_tokens":32,"temperature":0}' |
+        jq -c '.choices[0].message | (.reasoning_content // "") + (.content // "") | .[0:160]' || true)
+    echo "| $name | ${i} s | ${reply:-no reply} |" | tee -a "$OUT/variants.md"
+    stop_server
+}
+
+run_variants() {
+    local model shard=() release=$WORK/b1416 ours
+    model=$(find_gguf)
+    [ -z "$LLAMA_SHARD" ] || shard=(--shard "$PWD/$CARD/$LLAMA_SHARD")
+    ours=$(realpath "$LLAMA_SERVER")
+
+    mkdir -p "$release"
+    curl -sfL -o "$release.zip" https://github.com/lemonade-sdk/llamacpp-rocm/releases/download/b1416/llama-b1416-ubuntu-rocm-gfx1151-x64.zip
+    echo "fb8247357724a54e90ffac9487c7ed8f17ba59bee76ab3f03bd0e3c91f705b1a  $release.zip" | sha256sum -c
+    (cd "$release" && cmake -E tar xf "$release.zip")
+    release=$(find "$release" -name llama-server -type f | head -1)
+    chmod +x "$release"
+
+    printf '| variant | load | reply |\n|---|---|---|\n' > "$OUT/variants.md"
+    try_variant b1416 "$release" -- -ngl 99 -fa on --no-warmup -lzm on
+    try_variant branch-same-args "$ours" -- -ngl 99 -fa on --no-warmup -lzm on
+    try_variant branch-unified "$ours" GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 -- -ngl 99 -fa on --no-warmup -lzm on
+    try_variant branch-no-host "$ours" -- -ngl 99 -fa on --no-warmup -lzm on -lm mmap --no-host
+    try_variant branch-cpu "$ours" -- --device none --no-warmup -lzm on -lm mmap --no-repack -t 16
 }
 
 install_sdk
@@ -160,5 +201,6 @@ case $mode in
     card) run_card ;;
     llama) run_llama ;;
     card+llama) run_card; run_llama ;;
+    llama-variants) run_variants ;;
     *) fail "unknown mode $mode" ;;
 esac

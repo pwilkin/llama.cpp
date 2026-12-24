@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: 'probe = machine and SDK only, card = Loom, llama = llama.cpp reference'
+        description: 'probe = machine and SDK only, card = Loom, llama = llama.cpp reference, llama-variants = one request per llama.cpp setup'
         required: true
         default: 'probe'
         type: choice
-        options: [probe, card, llama, card+llama]
+        options: [probe, card, llama, card+llama, llama-variants]
       card:
         description: 'Card directory on this branch, or huggingface:OWNER/REPO[@REVISION]'
         required: false
@@ -105,7 +105,7 @@ jobs:
 
       - name: Summary
         if: ${{ always() }}
-        run: python3 .github/loom/client.py report "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/loom/client.py report "$OUT" | cat - $(ls "$OUT/variants.md" 2>/dev/null) | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload logs
         if: ${{ always() }}
