@@ -1,4 +1,11 @@
-wait .
+base variants/base
+skip variants/sk
+bf16 variants/rh
+side1 variants/rho
+side2 .
 nowait variants/nojoin
-wait-b .
+drop variants/drop
+base-b variants/base
+side2-b .
 nowait-b variants/nojoin
+drop-b variants/drop

@@ -41329,9 +41329,9 @@ kernel.def export("g_mtp_conf") @g_mtp_conf(%tokens: index) {
 // g_mtp_advance with the confidence stop: a draft already stopped (stop[k], written every round from round 0) leaves its
 // slots alone; a live draft writes its token and, below %threshold before the last round, sets its target span's length
 // to round + 2 (anchor + the drafts so far) and stops.
-kernel.def export("g_mtp_advance_c") @g_mtp_advance_c() {
+kernel.def export("g_mtp_advance_c") @g_mtp_advance_c(%go: index) {
   %c1 = index.constant 1 : index
-  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+  kernel.launch.config workgroups(%go, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
 } launch(%round_arg: index, %last_arg: index, %drafts_arg: index, %tokens_arg: index, %spans_arg: index, %threshold: f32, %metadata: buffer, %draft: buffer, %slots: buffer, %proposals: buffer, %draft_ids: buffer, %ids: buffer, %conf: buffer, %stop: buffer, %live_count: buffer) {
   %round = index.assume %round_arg [range(%round_arg, 0, 7)] : index
   %last = index.assume %last_arg [range(%last_arg, 0, 7)] : index
@@ -72235,103 +72235,123 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   kernel.launch @g_mtp_prepare(%epoch_spans, %t, %epoch_tokens, %epoch, %target_tokens, %metadata, %tokens, %slots) : (index, index, index, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @g_mtp_gather[%t](%t, %c1, %metadata, %carry, %hidden) : [index](index, index, buffer, buffer, buffer)
   scf.for %round = [%c0 to %depth step %c1] unroll {
-  %lv_at = index.constant 0 : offset
-  %lv_view = buffer.view %mlive[%lv_at] : buffer -> view<1xi32>
-  %lv_word = view.load %lv_view[0] : view<1xi32> -> i32
-  %lv_ok = scalar.assume %lv_word [range(%lv_word, 0, 8192)] : i32
-  %lv_n = index.cast %lv_ok : i32 to index
-  %lv_first = index.cmp eq, %round, %c0 : index
-  %lv_sel = scf.select %lv_first, %c1, %lv_n : index
-  %lv_go = index.min %lv_sel, %c1 : index
-  %ix1024_l = index.mul %ix1024, %lv_go : index
-  %ix128_l = index.mul %ix128, %lv_go : index
-  %ix1536_l = index.mul %ix1536, %lv_go : index
-  %ix3072_l = index.mul %ix3072, %lv_go : index
-  %ix576_l = index.mul %ix576, %lv_go : index
-  %ix8192_l = index.mul %ix8192, %lv_go : index
-  %t_l = index.mul %t, %lv_go : index
-  %t4g_l = index.mul %t4g, %lv_go : index
-  kernel.launch @g_token_info[%t_l](%t, %spans, %metadata, %info) : [index](index, index, buffer, buffer)
-  kernel.launch @g_embed[%t_l](%t, %tokens, %w_token_embd, %w_blk_42_nextn_enorm, %y, %h) : [index](index, buffer, view<394395648xi8>, view<3072xf32>, buffer, buffer)
-  kernel.launch @g_spec_rmsnorm[%t_l](%t, %hidden, %w_blk_42_nextn_hnorm, %hn) : [index](index, buffer, view<3072xf32>, buffer)
-  kernel.launch @g_mtp_concat[%t_l](%t, %h, %hn, %cat) : [index](index, buffer, buffer, buffer)
+  %lvat = index.constant 0 : offset
+  %lvview = buffer.view %mlive[%lvat] : buffer -> view<1xi32>
+  %lvword = view.load %lvview[0] : view<1xi32> -> i32
+  %lvok = scalar.assume %lvword [range(%lvword, 0, 8192)] : i32
+  %lvn = index.cast %lvok : i32 to index
+  %lvfirst = index.cmp eq, %round, %c0 : index
+  %lvsel = scf.select %lvfirst, %c1, %lvn : index
+  %lvmin = index.min %lvsel, %c1 : index
+  %lvgo = index.min %lvmin, %c1 : index
+  %lvg1 = index.mul %t, %lvgo : index
+  kernel.launch @g_token_info[%lvg1](%t, %spans, %metadata, %info) : [index](index, index, buffer, buffer)
+  %lvg2 = index.mul %t, %lvgo : index
+  kernel.launch @g_embed[%lvg2](%t, %tokens, %w_token_embd, %w_blk_42_nextn_enorm, %y, %h) : [index](index, buffer, view<394395648xi8>, view<3072xf32>, buffer, buffer)
+  %lvg3 = index.mul %t, %lvgo : index
+  kernel.launch @g_spec_rmsnorm[%lvg3](%t, %hidden, %w_blk_42_nextn_hnorm, %hn) : [index](index, buffer, view<3072xf32>, buffer)
+  %lvg4 = index.mul %t, %lvgo : index
+  kernel.launch @g_mtp_concat[%lvg4](%t, %h, %hn, %cat) : [index](index, buffer, buffer, buffer)
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix6144, %cat, %s_cat, %cat16) : [index](index, index, buffer, buffer, buffer)
+    %lvg5 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg5](%t, %ix6144, %cat, %s_cat, %cat16) : [index](index, index, buffer, buffer, buffer)
   }
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix3072](%t, %ix6144, %ix3072, %cat16, %s_cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, index, buffer, buffer, view<20054016xi8>, buffer)
+          %lvg6 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg6, %ix3072](%tp, %ix6144, %ix3072, %cat16, %s_cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, index, buffer, buffer, view<20054016xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix3072](%t, %ix6144, %ix3072, %cat16, %s_cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, index, buffer, buffer, view<20054016xi8>, buffer)
+          %lvg7 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg7, %ix3072](%tp, %ix6144, %ix3072, %cat16, %s_cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, index, buffer, buffer, view<20054016xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix3072](%t, %ix6144, %ix3072, %cat16, %s_cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, index, buffer, buffer, view<20054016xi8>, buffer)
+        %lvg8 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg8, %ix3072](%tp, %ix6144, %ix3072, %cat16, %s_cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, index, buffer, buffer, view<20054016xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k6144_r8[%ix3072_l, %t](%ix3072, %t, %zero_i32, %cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, i32, buffer, view<20054016xi8>, buffer)
+        %lvg9 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k6144_r8[%lvg9, %t](%ix3072, %t, %zero_i32, %cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, i32, buffer, view<20054016xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k6144_t4_r8[%ix3072_l, %t](%ix3072, %t, %zero_i32, %cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, i32, buffer, view<20054016xi8>, buffer)
+        %lvg10 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k6144_t4_r8[%lvg10, %t](%ix3072, %t, %zero_i32, %cat, %w_blk_42_nextn_eh_proj, %x) : [index, index](index, index, i32, buffer, view<20054016xi8>, buffer)
       }
     }
-  kernel.launch @g_spec_rmsnorm[%t_l](%t, %x, %w_blk_42_attn_norm, %h) : [index](index, buffer, view<3072xf32>, buffer)
+  %lvg11 = index.mul %t, %lvgo : index
+  kernel.launch @g_spec_rmsnorm[%lvg11](%t, %x, %w_blk_42_attn_norm, %h) : [index](index, buffer, view<3072xf32>, buffer)
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix3072, %h, %s_h, %h16) : [index](index, index, buffer, buffer, buffer)
+    %lvg12 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg12](%t, %ix3072, %h, %s_h, %h16) : [index](index, index, buffer, buffer, buffer)
   }
   command.concurrent {
   command.serial {
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix1024](%t, %ix3072, %ix1024, %h16, %s_h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, index, buffer, buffer, view<3342336xi8>, buffer)
+          %lvg13 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg13, %ix1024](%tp, %ix3072, %ix1024, %h16, %s_h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, index, buffer, buffer, view<3342336xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix1024](%t, %ix3072, %ix1024, %h16, %s_h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, index, buffer, buffer, view<3342336xi8>, buffer)
+          %lvg14 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg14, %ix1024](%tp, %ix3072, %ix1024, %h16, %s_h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, index, buffer, buffer, view<3342336xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix1024](%t, %ix3072, %ix1024, %h16, %s_h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, index, buffer, buffer, view<3342336xi8>, buffer)
+        %lvg15 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg15, %ix1024](%tp, %ix3072, %ix1024, %h16, %s_h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, index, buffer, buffer, view<3342336xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k3072_r4[%ix1024_l, %t](%ix1024, %t, %zero_i32, %h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, i32, buffer, view<3342336xi8>, buffer)
+        %lvg16 = index.mul %ix1024, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_r4[%lvg16, %t](%ix1024, %t, %zero_i32, %h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, i32, buffer, view<3342336xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k3072_t4_r4[%ix1024_l, %t](%ix1024, %t, %zero_i32, %h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, i32, buffer, view<3342336xi8>, buffer)
+        %lvg17 = index.mul %ix1024, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_t4_r4[%lvg17, %t](%ix1024, %t, %zero_i32, %h, %w_blk_42_attn_q_a, %qa) : [index, index](index, index, i32, buffer, view<3342336xi8>, buffer)
       }
     }
   }
   command.serial {
   scf.if %gemm {
-      kernel.launch @g_gemm_q8_0_store[%t_l, %ix576](%t, %ix3072, %ix576, %h16, %s_h, %w_blk_42_attn_kv_a_mqa, %kv) : [index, index](index, index, index, buffer, buffer, view<1880064xi8>, buffer)
+      %lvg18 = index.mul %tp, %lvgo : index
+      kernel.launch @g_gemm_q8_0_store[%lvg18, %ix576](%tp, %ix3072, %ix576, %h16, %s_h, %w_blk_42_attn_kv_a_mqa, %kv) : [index, index](index, index, index, buffer, buffer, view<1880064xi8>, buffer)
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k3072_r2[%ix576_l, %t](%ix576, %t, %zero_i32, %h, %w_blk_42_attn_kv_a_mqa, %kv) : [index, index](index, index, i32, buffer, view<1880064xi8>, buffer)
+        %lvg19 = index.mul %ix576, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_r2[%lvg19, %t](%ix576, %t, %zero_i32, %h, %w_blk_42_attn_kv_a_mqa, %kv) : [index, index](index, index, i32, buffer, view<1880064xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k3072_t4_r2[%ix576_l, %t](%ix576, %t, %zero_i32, %h, %w_blk_42_attn_kv_a_mqa, %kv) : [index, index](index, index, i32, buffer, view<1880064xi8>, buffer)
+        %lvg20 = index.mul %ix576, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_t4_r2[%lvg20, %t](%ix576, %t, %zero_i32, %h, %w_blk_42_attn_kv_a_mqa, %kv) : [index, index](index, index, i32, buffer, view<1880064xi8>, buffer)
       }
     }
   }
   }
-  kernel.launch @g_hy_rms_q[%t_l](%t, %qa, %w_blk_42_attn_q_a_norm) : [index](index, buffer, view<1024xf32>)
+  %lvg21 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_rms_q[%lvg21](%t, %qa, %w_blk_42_attn_q_a_norm) : [index](index, buffer, view<1024xf32>)
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix1024, %qa, %s_qa, %qa16) : [index](index, index, buffer, buffer, buffer)
+    %lvg22 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg22](%t, %ix1024, %qa, %s_qa, %qa16) : [index](index, index, buffer, buffer, buffer)
   }
   command.concurrent {
   command.serial {
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix8192](%t, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+          %lvg23 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg23, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix8192](%t, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+          %lvg24 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg24, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix8192](%t, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        %lvg25 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg25, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k1024[%ix8192_l, %t](%ix8192, %t, %zero_i32, %qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, i32, buffer, view<8912896xi8>, buffer)
+        %lvg26 = index.mul %ix8192, %lvgo : index
+        kernel.launch @g_mv_q8_0_k1024[%lvg26, %t](%ix8192, %t, %zero_i32, %qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, i32, buffer, view<8912896xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k1024_t4[%ix8192_l, %t](%ix8192, %t, %zero_i32, %qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, i32, buffer, view<8912896xi8>, buffer)
+        %lvg27 = index.mul %ix8192, %lvgo : index
+        kernel.launch @g_mv_q8_0_k1024_t4[%lvg27, %t](%ix8192, %t, %zero_i32, %qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, i32, buffer, view<8912896xi8>, buffer)
       }
     }
   }
@@ -72339,204 +72359,305 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix8192](%t, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+          %lvg28 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg28, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix8192](%t, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+          %lvg29 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg29, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix8192](%t, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        %lvg30 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg30, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k3072[%ix8192_l, %t](%ix8192, %t, %zero_i32, %h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
+        %lvg31 = index.mul %ix8192, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072[%lvg31, %t](%ix8192, %t, %zero_i32, %h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k3072_t4[%ix8192_l, %t](%ix8192, %t, %zero_i32, %h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
+        %lvg32 = index.mul %ix8192, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_t4[%lvg32, %t](%ix8192, %t, %zero_i32, %h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       }
     }
   }
   }
   scf.if %gemm {
-    kernel.launch @g_hy_qr_h32[%t_l](%t, %ix0, %context, %pool, %qb, %kv, %w_blk_42_attn_kv_a_norm, %info, %origins, %arena, %q) : [index](index, index, index, index, buffer, buffer, view<512xf32>, buffer, buffer, buffer, buffer)
-    kernel.launch @g_hy_hg_q_h32[%t_l](%t, %qb, %w_blk_42_attn_k_b, %info, %q) : [index](index, buffer, view<3342336xi8>, buffer, buffer)
+    %lvg33 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_qr_h32[%lvg33](%t, %ix0, %context, %pool, %qb, %kv, %w_blk_42_attn_kv_a_norm, %info, %origins, %arena, %q) : [index](index, index, index, index, buffer, buffer, view<512xf32>, buffer, buffer, buffer, buffer)
+    %lvg34 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_hg_q_h32[%lvg34](%t, %qb, %w_blk_42_attn_k_b, %info, %q) : [index](index, buffer, view<3342336xi8>, buffer, buffer)
   } else {
     scf.if %few {
-      kernel.launch @g_hy_q_h32[%t_l](%t, %ix0, %context, %pool, %qb, %kv, %w_blk_42_attn_kv_a_norm, %w_blk_42_attn_k_b, %info, %origins, %arena, %q) : [index](index, index, index, index, buffer, buffer, view<512xf32>, view<3342336xi8>, buffer, buffer, buffer, buffer)
+      %lvg35 = index.mul %t, %lvgo : index
+      kernel.launch @g_hy_q_h32[%lvg35](%t, %ix0, %context, %pool, %qb, %kv, %w_blk_42_attn_kv_a_norm, %w_blk_42_attn_k_b, %info, %origins, %arena, %q) : [index](index, index, index, index, buffer, buffer, view<512xf32>, view<3342336xi8>, buffer, buffer, buffer, buffer)
     } else {
-      kernel.launch @g_hy_qr_h32[%t_l](%t, %ix0, %context, %pool, %qb, %kv, %w_blk_42_attn_kv_a_norm, %info, %origins, %arena, %q) : [index](index, index, index, index, buffer, buffer, view<512xf32>, buffer, buffer, buffer, buffer)
-      kernel.launch @g_hy_q4_h32[%t4g_l](%t4g, %t, %qb, %w_blk_42_attn_k_b, %q) : [index](index, index, buffer, view<3342336xi8>, buffer)
+      %lvg36 = index.mul %t, %lvgo : index
+      kernel.launch @g_hy_qr_h32[%lvg36](%t, %ix0, %context, %pool, %qb, %kv, %w_blk_42_attn_kv_a_norm, %info, %origins, %arena, %q) : [index](index, index, index, index, buffer, buffer, view<512xf32>, buffer, buffer, buffer, buffer)
+      %e251f = index.constant 4 : index
+      %e251w = index.cmp ule, %t, %e251f : index
+      scf.if %e251w {
+        %lvg37 = index.mul %t4g, %lvgo : index
+        kernel.launch @g_hy_q4_h32[%lvg37](%t4g, %t, %qb, %w_blk_42_attn_k_b, %q) : [index](index, index, buffer, view<3342336xi8>, buffer)
+      } else {
+        %e251a = index.constant 7 : index
+        %e251b = index.add %t, %e251a : index
+        %e251c = index.constant 8 : index
+        %e251g = index.div %e251b, %e251c : index
+        %lvg38 = index.mul %e251g, %lvgo : index
+        kernel.launch @g_hy_q8_h32[%lvg38](%e251g, %t, %qb, %w_blk_42_attn_k_b, %q) : [index](index, index, buffer, view<3342336xi8>, buffer)
+      }
     }
   }
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix128](%t, %ix3072, %ix128, %h16, %s_h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, index, buffer, buffer, view<417792xi8>, buffer)
+          %lvg39 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg39, %ix128](%tp, %ix3072, %ix128, %h16, %s_h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, index, buffer, buffer, view<417792xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix128](%t, %ix3072, %ix128, %h16, %s_h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, index, buffer, buffer, view<417792xi8>, buffer)
+          %lvg40 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg40, %ix128](%tp, %ix3072, %ix128, %h16, %s_h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, index, buffer, buffer, view<417792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix128](%t, %ix3072, %ix128, %h16, %s_h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, index, buffer, buffer, view<417792xi8>, buffer)
+        %lvg41 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg41, %ix128](%tp, %ix3072, %ix128, %h16, %s_h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, index, buffer, buffer, view<417792xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k3072_r1[%ix128_l, %t](%ix128, %t, %zero_i32, %h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, i32, buffer, view<417792xi8>, buffer)
+        %lvg42 = index.mul %ix128, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_r1[%lvg42, %t](%ix128, %t, %zero_i32, %h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, i32, buffer, view<417792xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k3072_t4_r1[%ix128_l, %t](%ix128, %t, %zero_i32, %h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, i32, buffer, view<417792xi8>, buffer)
+        %lvg43 = index.mul %ix128, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_t4_r1[%lvg43, %t](%ix128, %t, %zero_i32, %h, %w_blk_42_indexer_attn_k, %ikr) : [index, index](index, index, i32, buffer, view<417792xi8>, buffer)
       }
     }
-  kernel.launch @g_hy_idx_key[%t_l](%t, %ix1, %ix0, %context, %pool, %h, %ikr, %w_blk_42_indexer_k_norm, %w_blk_42_indexer_compressor_value, %w_blk_42_indexer_compressor_gate, %w_blk_42_indexer_proj, %info, %origins, %arena, %iw) : [index](index, index, index, index, index, buffer, buffer, view<128xf32>, view<17408xi8>, view<17408xi8>, view<52224xi8>, buffer, buffer, buffer, buffer)
-  kernel.launch @g_hy_idx_pool[%t_l](%t, %ix1, %ix0, %context, %pool, %w_blk_42_indexer_compressor_ape, %w_blk_42_indexer_compressor_norm, %info, %origins, %arena) : [index](index, index, index, index, index, view<512xf32>, view<128xf32>, buffer, buffer, buffer)
-  kernel.launch @g_hy_idx_q[%t_l](%t, %qa, %w_blk_42_indexer_attn_q_b, %info, %iq) : [index](index, buffer, view<2228224xi8>, buffer, buffer)
-  kernel.launch @g_hy_idx_score[%t_l, %chunks](%t, %chunks, %ix1, %ix0, %context, %pool, %iq, %iw, %info, %origins, %arena, %score) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
-  kernel.launch @g_hy_idx_select[%t_l](%t, %chunks, %info, %score, %sel) : [index](index, index, buffer, buffer, buffer)
+  %lvg44 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_idx_key[%lvg44](%t, %ix1, %ix0, %context, %pool, %h, %ikr, %w_blk_42_indexer_k_norm, %w_blk_42_indexer_compressor_value, %w_blk_42_indexer_compressor_gate, %w_blk_42_indexer_proj, %info, %origins, %arena, %iw) : [index](index, index, index, index, index, buffer, buffer, view<128xf32>, view<17408xi8>, view<17408xi8>, view<52224xi8>, buffer, buffer, buffer, buffer)
+  %lvg45 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_idx_pool[%lvg45](%t, %ix1, %ix0, %context, %pool, %w_blk_42_indexer_compressor_ape, %w_blk_42_indexer_compressor_norm, %info, %origins, %arena) : [index](index, index, index, index, index, view<512xf32>, view<128xf32>, buffer, buffer, buffer)
+  %lvg46 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_idx_q[%lvg46](%t, %qa, %w_blk_42_indexer_attn_q_b, %info, %iq) : [index](index, buffer, view<2228224xi8>, buffer, buffer)
+  %lvg47 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_idx_score[%lvg47, %chunks](%t, %chunks, %ix1, %ix0, %context, %pool, %iq, %iw, %info, %origins, %arena, %score) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
+  %lvg48 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_idx_select[%lvg48](%t, %chunks, %info, %score, %sel) : [index](index, index, buffer, buffer, buffer)
   scf.if %gemm {
-    kernel.launch @g_hy_attn_h32_s1[%t_l](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %acc, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
-    kernel.launch @g_hy_hg_vo_h32[%t_l](%t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %info, %vo) : [index](index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer, buffer)
+    %lvg49 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_attn_h32_s1[%lvg49](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %acc, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    %lvg50 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_hg_vo_h32[%lvg50](%t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %info, %vo) : [index](index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer, buffer)
   } else {
-    kernel.launch @g_hy_attn_h32_s8[%t_l](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %acc, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+    %lvg51 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_attn_h32_s8[%lvg51](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %acc, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
-      kernel.launch @g_hy_out_h32_s8[%t_l](%t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %vo) : [index](index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer)
+      %lvg52 = index.mul %t, %lvgo : index
+      kernel.launch @g_hy_out_h32_s8[%lvg52](%t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %vo) : [index](index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer)
     } else {
-      kernel.launch @g_hy_out4_h32_s8[%t4g_l](%t4g, %t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %vo) : [index](index, index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer)
+      %e252f = index.constant 4 : index
+      %e252w = index.cmp ule, %t, %e252f : index
+      scf.if %e252w {
+        %lvg53 = index.mul %t4g, %lvgo : index
+        kernel.launch @g_hy_out4_h32_s8[%lvg53](%t4g, %t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %vo) : [index](index, index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer)
+      } else {
+        %e252a = index.constant 7 : index
+        %e252b = index.add %t, %e252a : index
+        %e252c = index.constant 8 : index
+        %e252g = index.div %e252b, %e252c : index
+        %lvg54 = index.mul %e252g, %lvgo : index
+        kernel.launch @g_hy_out8_h32_s8[%lvg54](%e252g, %t, %acc, %ml, %w_blk_42_attn_sinks, %w_blk_42_attn_v_b, %gate, %vo) : [index](index, index, buffer, buffer, view<32xf32>, view<4456448xi8>, buffer, buffer)
+      }
     }
   }
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix8192, %vo, %s_vo, %vo16) : [index](index, index, buffer, buffer, buffer)
+    %lvg55 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg55](%t, %ix8192, %vo, %s_vo, %vo16) : [index](index, index, buffer, buffer, buffer)
   }
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix3072](%t, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_42_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+          %lvg56 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg56, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_42_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix3072](%t, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_42_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+          %lvg57 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg57, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_42_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix3072](%t, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_42_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        %lvg58 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg58, %ix3072](%tp, %ix8192, %ix3072, %vo16, %s_vo, %w_blk_42_attn_output, %y) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k8192_r4[%ix3072_l, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_42_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
+        %lvg59 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k8192_r4[%lvg59, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_42_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k8192_t4_r4[%ix3072_l, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_42_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
+        %lvg60 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k8192_t4_r4[%lvg60, %t](%ix3072, %t, %zero_i32, %vo, %w_blk_42_attn_output, %y) : [index, index](index, index, i32, buffer, view<26738688xi8>, buffer)
       }
     }
-  kernel.launch @g_hy_join[%t_l](%t, %x, %y, %w_blk_42_post_attention_norm, %w_blk_42_ffn_norm, %h) : [index](index, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
+  %lvg61 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_join[%lvg61](%t, %x, %y, %w_blk_42_post_attention_norm, %w_blk_42_ffn_norm, %h) : [index](index, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix3072, %h, %s_h, %h16) : [index](index, index, buffer, buffer, buffer)
+    %lvg62 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg62](%t, %ix3072, %h, %s_h, %h16) : [index](index, index, buffer, buffer, buffer)
   }
   command.concurrent {
   command.serial {
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix1536](%t, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+          %lvg63 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg63, %ix1536](%tp, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix1536](%t, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+          %lvg64 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg64, %ix1536](%tp, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix1536](%t, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+        %lvg65 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg65, %ix1536](%tp, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k3072_r4[%ix1536_l, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
+        %lvg66 = index.mul %ix1536, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_r4[%lvg66, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k3072_t4_r4[%ix1536_l, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
+        %lvg67 = index.mul %ix1536, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_t4_r4[%lvg67, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_routed_down, %z) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
       }
     }
   }
   command.serial {
     scf.if %single {
-    kernel.launch @g_hy_route_lg_t1[%t_l](%t, %t, %h, %w_blk_42_ffn_gate_inp, %rlg) : [index](index, index, buffer, view<3145728xi8>, buffer)
+    %lvg68 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_route_lg_t1[%lvg68](%t, %t, %h, %w_blk_42_ffn_gate_inp, %rlg) : [index](index, index, buffer, view<3145728xi8>, buffer)
     } else {
-    kernel.launch @g_hy_route_lg_t4[%t4g_l](%t4g, %t, %h, %w_blk_42_ffn_gate_inp, %rlg) : [index](index, index, buffer, view<3145728xi8>, buffer)
+    %e253f = index.constant 4 : index
+    %e253w = index.cmp ule, %t, %e253f : index
+    scf.if %e253w {
+      %lvg69 = index.mul %t4g, %lvgo : index
+      kernel.launch @g_hy_route_lg_t4[%lvg69](%t4g, %t, %h, %w_blk_42_ffn_gate_inp, %rlg) : [index](index, index, buffer, view<3145728xi8>, buffer)
+    } else {
+      %e253a = index.constant 7 : index
+      %e253b = index.add %t, %e253a : index
+      %e253c = index.constant 8 : index
+      %e253g = index.div %e253b, %e253c : index
+      %lvg70 = index.mul %e253g, %lvgo : index
+      kernel.launch @g_hy_route_lg_t8[%lvg70](%e253g, %t, %h, %w_blk_42_ffn_gate_inp, %rlg) : [index](index, index, buffer, view<3145728xi8>, buffer)
+    }
     }
   }
   command.serial {
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_swiglu_m256[%t_l, %ix1536](%t, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
+          %lvg71 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_swiglu_m256[%lvg71, %ix1536](%tp, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_swiglu_m128[%t_l, %ix1536](%t, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
+          %lvg72 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_swiglu_m128[%lvg72, %ix1536](%tp, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_swiglu[%t_l, %ix1536](%t, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
+        %lvg73 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_swiglu[%lvg73, %ix1536](%tp, %ix3072, %ix1536, %h16, %s_h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k3072_swiglu_r4[%ix1536_l, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, i32, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
+        %lvg74 = index.mul %ix1536, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_swiglu_r4[%lvg74, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, i32, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k3072_swiglu_t4_r4[%ix1536_l, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, i32, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
+        %lvg75 = index.mul %ix1536, %lvgo : index
+        kernel.launch @g_mv_q8_0_k3072_swiglu_t4_r4[%lvg75, %t](%ix1536, %t, %zero_i32, %h, %w_blk_42_ffn_gate_shexp, %w_blk_42_ffn_up_shexp, %f) : [index, index](index, index, i32, buffer, view<5013504xi8>, view<5013504xi8>, buffer)
       }
     }
   }
   }
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix1536, %f, %s_f, %f16) : [index](index, index, buffer, buffer, buffer)
+    %lvg76 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg76](%t, %ix1536, %f, %s_f, %f16) : [index](index, index, buffer, buffer, buffer)
   }
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix1536, %z, %s_z, %z16) : [index](index, index, buffer, buffer, buffer)
+    %lvg77 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg77](%t, %ix1536, %z, %s_z, %z16) : [index](index, index, buffer, buffer, buffer)
   }
   command.concurrent {
   command.serial {
-    kernel.launch @g_hy_topk_t1[%t_l](%t, %rlg, %w_blk_42_exp_probs_b_b, %ids, %wts) : [index](index, buffer, view<512xf32>, buffer, buffer)
+    %lvg78 = index.mul %t, %lvgo : index
+    kernel.launch @g_hy_topk_t1[%lvg78](%t, %rlg, %w_blk_42_exp_probs_b_b, %ids, %wts) : [index](index, buffer, view<512xf32>, buffer, buffer)
   }
   command.serial {
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix3072](%t, %ix1536, %ix3072, %f16, %s_f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+          %lvg79 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg79, %ix3072](%tp, %ix1536, %ix3072, %f16, %s_f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix3072](%t, %ix1536, %ix3072, %f16, %s_f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+          %lvg80 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg80, %ix3072](%tp, %ix1536, %ix3072, %f16, %s_f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix3072](%t, %ix1536, %ix3072, %f16, %s_f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+        %lvg81 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg81, %ix3072](%tp, %ix1536, %ix3072, %f16, %s_f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k1536_r8[%ix3072_l, %t](%ix3072, %t, %zero_i32, %f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
+        %lvg82 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k1536_r8[%lvg82, %t](%ix3072, %t, %zero_i32, %f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k1536_t4_r8[%ix3072_l, %t](%ix3072, %t, %zero_i32, %f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
+        %lvg83 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k1536_t4_r8[%lvg83, %t](%ix3072, %t, %zero_i32, %f, %w_blk_42_ffn_down_shexp, %y) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
       }
     }
   }
   }
   scf.if %always {
-    kernel.launch @g_moe_gu_q8_0_k1536_r4[%ix1536_l, %ta](%ix1536, %ta, %ids, %z, %w_blk_42_ffn_gate_exps, %w_blk_42_ffn_up_exps, %act) : [index, index](index, index, buffer, buffer, view<1283457024xi8>, view<1283457024xi8>, buffer)
-    kernel.launch @g_moe_dn_q8_0_k1536_r4[%ix1536_l, %ta](%ix1536, %ta, %ids, %act, %w_blk_42_ffn_down_exps, %ys) : [index, index](index, index, buffer, buffer, view<1283457024xi8>, buffer)
-    kernel.launch @g_moe_combine[%t_l](%t, %ys, %wts, %zo) : [index](index, buffer, buffer, buffer)
+    %lvg84 = index.mul %ix1536, %lvgo : index
+    kernel.launch @g_moe_gu_q8_0_k1536_r4[%lvg84, %ta](%ix1536, %ta, %ids, %z, %w_blk_42_ffn_gate_exps, %w_blk_42_ffn_up_exps, %act) : [index, index](index, index, buffer, buffer, view<1283457024xi8>, view<1283457024xi8>, buffer)
+    %lvg85 = index.mul %ix1536, %lvgo : index
+    kernel.launch @g_moe_dn_q8_0_k1536_r4[%lvg85, %ta](%ix1536, %ta, %ids, %act, %w_blk_42_ffn_down_exps, %ys) : [index, index](index, index, buffer, buffer, view<1283457024xi8>, buffer)
+    %lvg86 = index.mul %t, %lvgo : index
+    kernel.launch @g_moe_combine[%lvg86](%t, %ys, %wts, %zo) : [index](index, buffer, buffer, buffer)
   }
   scf.if %mm {
-    kernel.launch @g_row_scale_f16[%t_l](%t, %ix1536, %zo, %s_zo, %zo16) : [index](index, index, buffer, buffer, buffer)
+    %lvg87 = index.mul %t, %lvgo : index
+    kernel.launch @g_row_scale_f16[%lvg87](%t, %ix1536, %zo, %s_zo, %zo16) : [index](index, index, buffer, buffer, buffer)
   }
   scf.if %mm {
       scf.if %big {
         scf.if %huge {
-          kernel.launch @g_gemm_q8_0_store_m256[%t_l, %ix3072](%t, %ix1536, %ix3072, %zo16, %s_zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+          %lvg88 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m256[%lvg88, %ix3072](%tp, %ix1536, %ix3072, %zo16, %s_zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
         } else {
-          kernel.launch @g_gemm_q8_0_store_m128[%t_l, %ix3072](%t, %ix1536, %ix3072, %zo16, %s_zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+          %lvg89 = index.mul %tp, %lvgo : index
+          kernel.launch @g_gemm_q8_0_store_m128[%lvg89, %ix3072](%tp, %ix1536, %ix3072, %zo16, %s_zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store[%t_l, %ix3072](%t, %ix1536, %ix3072, %zo16, %s_zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
+        %lvg90 = index.mul %tp, %lvgo : index
+        kernel.launch @g_gemm_q8_0_store[%lvg90, %ix3072](%tp, %ix1536, %ix3072, %zo16, %s_zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, index, buffer, buffer, view<5013504xi8>, buffer)
       }
     } else {
       scf.if %single {
-        kernel.launch @g_mv_q8_0_k1536_r8[%ix3072_l, %t](%ix3072, %t, %zero_i32, %zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
+        %lvg91 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k1536_r8[%lvg91, %t](%ix3072, %t, %zero_i32, %zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
       } else {
-        kernel.launch @g_mv_q8_0_k1536_t4_r8[%ix3072_l, %t](%ix3072, %t, %zero_i32, %zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
+        %lvg92 = index.mul %ix3072, %lvgo : index
+        kernel.launch @g_mv_q8_0_k1536_t4_r8[%lvg92, %t](%ix3072, %t, %zero_i32, %zo, %w_blk_42_ffn_routed_up, %y2) : [index, index](index, index, i32, buffer, view<5013504xi8>, buffer)
       }
     }
-  kernel.launch @g_hy_join_moe[%t_l](%t, %x, %y, %y2, %w_blk_42_post_ffw_norm, %w_blk_42_nextn_shared_head_norm, %h) : [index](index, buffer, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
-  kernel.launch @g_hy_copy[%t_l](%t, %h, %hidden) : [index](index, buffer, buffer)
+  %lvg93 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_join_moe[%lvg93](%t, %x, %y, %y2, %w_blk_42_post_ffw_norm, %w_blk_42_nextn_shared_head_norm, %h) : [index](index, buffer, buffer, buffer, view<3072xf32>, view<3072xf32>, buffer)
+  %lvg94 = index.mul %t, %lvgo : index
+  kernel.launch @g_hy_copy[%lvg94](%t, %h, %hidden) : [index](index, buffer, buffer)
   %one_draft = index.cmp eq, %t, %c1 : index
   scf.if %one_draft {
-    kernel.launch @g_head_mv[%t_l](%t, %t, %metadata, %h, %w_output, %partials, %logits) : [index](index, index, buffer, buffer, view<394395648xi8>, buffer, buffer)
+    %lvg95 = index.mul %t, %lvgo : index
+    kernel.launch @g_head_mv[%lvg95](%t, %t, %metadata, %h, %w_output, %partials, %logits) : [index](index, index, buffer, buffer, view<394395648xi8>, buffer, buffer)
   } else {
-    kernel.launch @g_head_mv_t4[%t_l](%t, %t, %metadata, %h, %w_output, %partials, %logits) : [index](index, index, buffer, buffer, view<394395648xi8>, buffer, buffer)
+    %lvg96 = index.mul %t, %lvgo : index
+    kernel.launch @g_head_mv_t4[%lvg96](%t, %t, %metadata, %h, %w_output, %partials, %logits) : [index](index, index, buffer, buffer, view<394395648xi8>, buffer, buffer)
   }
-  kernel.launch @g_head_topk[%t_l](%t, %metadata, %logits, %partials) : [index](index, buffer, buffer, buffer)
-  kernel.launch @g_head_select[%t_l](%t, %metadata, %partials, %logits, %proposals) : [index](index, buffer, buffer, buffer, buffer)
-  kernel.launch @g_mtp_conf[%t_l](%t, %logits, %conf) : [index](index, buffer, buffer)
-  kernel.launch @g_mtp_advance_c(%round, %last_round, %t, %epoch_tokens, %epoch_spans, %conf_min, %epoch, %metadata, %slots, %proposals, %tokens, %target_tokens, %conf, %mstop, %mlive) : (index, index, index, index, index, f32, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
+  %lvg97 = index.mul %t, %lvgo : index
+  kernel.launch @g_head_topk[%lvg97](%t, %metadata, %logits, %partials) : [index](index, buffer, buffer, buffer)
+  kernel.launch @g_head_select[%lvg97](%t, %metadata, %partials, %logits, %proposals) : [index](index, buffer, buffer, buffer, buffer)
+  %lvg98 = index.mul %t, %lvgo : index
+  kernel.launch @g_mtp_conf[%lvg98](%t, %logits, %conf) : [index](index, buffer, buffer)
+  kernel.launch @g_mtp_advance_c[%c1](%round, %last_round, %t, %epoch_tokens, %epoch_spans, %conf_min, %epoch, %metadata, %slots, %proposals, %tokens, %target_tokens, %conf, %mstop, %mlive) : [index](index, index, index, index, index, f32, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
   }
   command.return
 }
