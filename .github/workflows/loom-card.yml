@@ -29,6 +29,10 @@ on:
         description: 'hrx-loom version from PyPI'
         required: false
         default: '0.3.0'
+      settings:
+        description: 'Arguments for the set.py of the card, for example depth=7 stop=0.5'
+        required: false
+        default: ''
       serve_args:
         description: 'Extra loom-serve arguments (empty = the ones in the devlab.env of the card)'
         required: false
@@ -100,6 +104,7 @@ jobs:
           PRESET: ${{ inputs.preset }}
           GGUF: ${{ inputs.gguf }}
           SDK: ${{ inputs.sdk }}
+          SETTINGS: ${{ inputs.settings }}
           SERVE_ARGS: ${{ inputs.serve_args }}
         run: .github/loom/run-card.sh "$RUN"
 

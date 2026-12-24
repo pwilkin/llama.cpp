@@ -98,6 +98,8 @@ fetch_card() {
     fi
 
     "$venv/bin/loom-fetch" "$source" ${PRESET:+--preset="$PRESET"} --no-input --cache="$WORK/fetch-cache" --output="$WORK/card" 2>&1 | tee "$OUT/fetch.log"
+    # shellcheck disable=SC2086
+    [ -z "${SETTINGS:-}" ] || python3 "$CARD/set.py" "$WORK/card" $SETTINGS
     cp "$WORK/card/model.json" "$OUT/"
 }
 
