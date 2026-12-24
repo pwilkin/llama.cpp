@@ -1,9 +1,4 @@
-base variants/base
-rh variants/rh
-rho variants/rho
-rho2 .
-drop variants/drop
-base-b variants/base
-rh-b variants/rh
-rho-b variants/rho
-rho2-b .
+wait .
+nowait variants/nojoin
+wait-b .
+nowait-b variants/nojoin
