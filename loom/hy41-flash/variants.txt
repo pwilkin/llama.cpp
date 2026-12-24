@@ -1,6 +1,9 @@
 base variants/base
-noskip variants/noskip
-new .
-base2 variants/base
-noskip2 variants/noskip
-new2 .
+rh variants/rh
+rho variants/rho
+rho2 .
+drop variants/drop
+base-b variants/base
+rh-b variants/rh
+rho-b variants/rho
+rho2-b .
