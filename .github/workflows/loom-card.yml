@@ -24,7 +24,7 @@ on:
       gguf:
         description: 'GGUF for llama.cpp, REPO:FILE (first shard of a split file)'
         required: false
-        default: 'AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-SPARK-4Bit.gguf'
+        default: 'AngelSlim/Hy4.1-flash-GGUF:Hy4.1-flash-Q4_K_M-00001-of-00002.gguf'
       sdk:
         description: 'hrx-loom version from PyPI'
         required: false
