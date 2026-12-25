@@ -132,6 +132,11 @@ def drafts(r):
     return f"{r['draft_accepted']:.0f}/{r['draft_proposed']:.0f}" if r.get("draft_proposed") else "-"
 
 
+def prefill(r):
+    """Prompt tokens per second up to the first reply token, as the client sees it (so it includes that token)."""
+    return r["prompt_tokens"] / r["ttft_s"] if r.get("prompt_tokens") and r.get("ttft_s") else None
+
+
 def report(args):
     files = [args.dir / "loom.json", args.dir / "llama.json", *sorted(args.dir.glob("loom-*.json"))]
     found = {f.stem: json.loads(f.read_text()) for f in files if f.exists()}
@@ -140,17 +145,17 @@ def report(args):
     if not found:
         print("No requests were run.")
         return 0
-    print("| engine | prompt | prompt tokens | reply tokens | TTFT s | decode tok/s | repeat tok/s | drafts accepted | tokens per pass | repeat identical |\n|---|---|---|---|---|---|---|---|---|---|")
+    print("| engine | prompt | prompt tokens | reply tokens | prefill tok/s | decode tok/s | repeat tok/s | drafts accepted | tokens per pass | repeat identical |\n|---|---|---|---|---|---|---|---|---|---|")
     for engine, result in found.items():
         for name, r in result["requests"].items():
-            print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(r['ttft_s'], 2)} | {fmt(r['decode_tok_s'])} | {fmt(r.get('repeat_decode_tok_s'))} | {drafts(r)} | {fmt(r.get('tokens_per_pass'), 2)} | {r['repeat_identical']} |")
-    print("\n| engine | mean decode ms per token | on the repeat | tokens per pass | drafts accepted |\n|---|---|---|---|---|")
+            print(f"| {engine} | {name} | {fmt(r['prompt_tokens'])} | {fmt(r['completion_tokens'])} | {fmt(prefill(r))} | {fmt(r['decode_tok_s'])} | {fmt(r.get('repeat_decode_tok_s'))} | {drafts(r)} | {fmt(r.get('tokens_per_pass'), 2)} | {r['repeat_identical']} |")
+    print("\n| engine | prefill tok/s, longest prompt | mean decode ms per token | on the repeat | tokens per pass | drafts accepted |\n|---|---|---|---|---|---|")
     for engine, result in found.items():
         rows = result["requests"].values()
         mean = lambda key: sum(1000 / r[key] for r in rows if r.get(key)) / max(1, sum(1 for r in rows if r.get(key))) or None
         proposed, accepted = (sum(r.get(key) or 0 for r in rows) for key in ("draft_proposed", "draft_accepted"))
         out = sum(r["completion_tokens"] for r in rows)
-        print(f"| {engine} | {fmt(mean('decode_tok_s'))} | {fmt(mean('repeat_decode_tok_s'))} | {fmt(out / max(1, out - accepted), 2)} | {f'{accepted:.0f}/{proposed:.0f}' if proposed else '-'} |")
+        print(f"| {engine} | {fmt(prefill(max(rows, key=lambda r: r['prompt_tokens'] or 0)))} | {fmt(mean('decode_tok_s'))} | {fmt(mean('repeat_decode_tok_s'))} | {fmt(out / max(1, out - accepted), 2)} | {f'{accepted:.0f}/{proposed:.0f}' if proposed else '-'} |")
     groups = sorted({k.split("-")[0] for r in found.values() for k in r["requests"] if "-" in k})
     if groups:
         print(f"\n| engine, ms per token on the repeat | {' | '.join(groups)} |\n|---|{'---|' * len(groups)}")
