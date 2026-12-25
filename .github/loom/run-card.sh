@@ -263,7 +263,7 @@ run_roofline() {
     "$venv/bin/python" "$here/roofline/bench.py" "$CARD/program/llm.loom" "$venv/bin" "$WORK/roofline" "$OUT/roofline.json" 2>&1 | tee "$OUT/roofline.txt"
 }
 
-# the kernels in ktest/<preset> (expert or fuse) against their reference, and their speed
+# the kernels in ktest/<preset> (expert, fuse or hg) against their reference, and their speed
 run_kernel_test() {
     "$venv/bin/pip" install -q numpy
     local t=${PRESET:-expert} args=()
