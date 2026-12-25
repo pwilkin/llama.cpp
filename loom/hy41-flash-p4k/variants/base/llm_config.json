@@ -367,7 +367,8 @@
   },
   "dirty_choices": [
    "mla.projections.matvec_rows",
-   "moe.route.bf16_copy"
+   "moe.route.bf16_copy",
+   "prefill.gemm.xpad"
   ]
  },
  "sdk": {

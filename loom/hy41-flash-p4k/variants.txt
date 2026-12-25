@@ -1,4 +1,6 @@
-p4k .
-all variants/all
-p4k-b .
-all-b variants/all
+base variants/base
+half variants/half
+t128 variants/t128
+base-b variants/base
+half-b variants/half
+t128-b variants/t128
