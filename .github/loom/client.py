@@ -7,6 +7,7 @@ import random
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -64,7 +65,11 @@ def request(url, model, prompt, max_tokens, **extra):
     req = urllib.request.Request(f"{url}/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     text, usage, first, last = "", {}, None, None
     start = time.monotonic()
-    with urllib.request.urlopen(req, timeout=3600) as res:
+    try:
+        res = urllib.request.urlopen(req, timeout=3600)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:2000]}") from None
+    with res:
         for line in res:
             if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
                 continue
