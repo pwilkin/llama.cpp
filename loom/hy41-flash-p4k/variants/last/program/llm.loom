@@ -72821,7 +72821,10 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
     kernel.launch @g_row_scale_f16_live[%t](%t, %info, %ix3072, %h, %s_h, %h16) : [index](index, buffer, index, buffer, buffer, buffer)
   }
   }
-  scf.if %gemm {
+  %last_c8 = index.constant 8 : index
+  %last_few = index.cmp ule, %spans, %last_c8 : index
+  %last_on = scalar.andi %gemm, %last_few : i1
+  scf.if %last_on {
       kernel.launch @g_gemm_q8_0_store[%tp, %ix576](%tp, %ix3072, %ix576, %h16, %s_h, %w_blk_41_attn_kv_a_mqa, %kv) : [index, index](index, index, index, buffer, buffer, view<1880064xi8>, buffer)
     kernel.launch @g_hy_kv_store[%t](%t, %ix41, %context, %pool, %kv, %w_blk_41_attn_kv_a_norm, %info, %origins, %arena) : [index](index, index, index, index, buffer, view<512xf32>, buffer, buffer, buffer)
   scf.if %mm {
