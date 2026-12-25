@@ -1,6 +1,6 @@
 """The fused attention kernel of the sliding layers (queries, attention, value projection, gate) against NumPy, then its speed next to the kernels it replaces.
 usage: fuse.py KERNEL_DIR LLM_LOOM TOOLS_DIR WORK_DIR [--compile-only]     KERNEL_DIR/*.loom: one variant of @g_hy_sw_h64_w512 each
-(p_*: reads %vt with a page's even positions first; cut_*: a part is left out, timing only)"""
+(p_*: reads %vt with a page's even positions first; cut_*: a part is left out, timing only; d_*: the attention alone, @g_hy_attn_h64_w512_d, behind the card's query kernel and before its value kernel)"""
 import json
 import re
 import subprocess
@@ -86,22 +86,110 @@ def run(tool, name, text, *args):
     return subprocess.run([tools / tool, name, *args], cwd=work, capture_output=True, text=True)
 
 
+def separate(tag, rows, y):
+    n, hg = f"i{rows}", f"i{HEADS * 256}"
+    return [("g_hy_test_rope", rows, [n, f"{tag}_qb", f"{tag}_info", "q"]), ("g_hy_hg_q_h64", rows, [n, f"{tag}_qb", "wkb", f"{tag}_info", "q"]),
+            ("g_hy_attn_h64_w512_d", rows, [n, "q", f"{tag}_info", "sinks", f"{tag}_kk", f"{tag}_vs", "acc"]), ("g_hy_hg_vof_h64", rows, [n, hg, "acc", "wvb", f"{tag}_gate", f"{tag}_info", y])]
+
+
 def fused(tag, rows, y, v):
     return (NAME, rows // 32, [f"i{rows // 32}", f"i{HEADS * 256}", f"{tag}_qb", "wkb", f"{tag}_info", "sinks", f"{tag}_kk", f"{tag}_{'vs' if 'p_' in v else 'vt'}", "wvb", f"{tag}_gate", y])
 
 
+def kernel(name):
+    start = src.index(f'kernel.def export("{name}")')
+    return src[start:src.index("\n}\n", src.index("\n} launch(", start) + 3) + 3]
+
+
+ROPE = """// the rotary part of the queries, plainly (the card's kernel also writes the cache)
+kernel.def export("g_hy_test_rope") @g_hy_test_rope(%tokens: index) {
+  %gc1 = index.constant 64 : index
+  %gc2 = index.constant 1 : index
+  %gc3 = index.constant 32 : index
+  %gone = index.constant 1 : index
+  kernel.launch.config workgroups(%tokens, %gc1, %gc2) workgroup_size(%gc3, %gone, %gone) : index
+} launch(%tokens_arg: index, %qb: buffer, %info: buffer, %q: buffer) {
+  %k0 = index.constant 0 : offset
+  %k1 = scalar.constant 0 : i32
+  %k2 = scalar.constant -0.28782313662425574 : f32
+  %k3 = scalar.constant 0.15915494309189535 : f32
+  %k4 = scalar.constant 0.5 : f32
+  %k5 = scalar.constant 6.283185307179586 : f32
+  %k6 = index.constant 2 : index
+  %k7 = index.constant 192 : index
+  %k8 = index.constant 193 : index
+  %k9 = index.constant 512 : index
+  %k10 = index.constant 513 : index
+  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 8192)] : index
+  %i1 = kernel.workgroup.id<x> : index
+  %i2 = kernel.workitem.id<x> : index
+  %i3 = index.assume %i1 [lt(%i1, %tokens)] : index
+  %i4 = index.assume %i2 [range(%i2, 0, 31)] : index
+  %i5 = kernel.workgroup.id<y> : index
+  %i6 = index.assume %i5 [range(%i5, 0, 63)] : index
+  %m7 = buffer.view %qb[%k0] : buffer -> view<[%tokens]x64x256xf32>
+  %m8 = buffer.view %q[%k0] : buffer -> view<[%tokens]x64x576xf16>
+  %m9 = buffer.view %info[%k0] : buffer -> view<[%tokens]x4xi32>
+  %f10 = view.load %m9[%i3, 0] : view<[%tokens]x4xi32> -> i32
+  %f11 = view.load %m9[%i3, 1] : view<[%tokens]x4xi32> -> i32
+  %f12 = view.load %m9[%i3, 2] : view<[%tokens]x4xi32> -> i32
+  %b13 = scalar.cmpi ne, %f12, %k1 : i32
+  %f14 = scalar.maxsi %f10, %k1 : i32
+  %f15 = scalar.maxsi %f11, %k1 : i32
+  %f16 = scalar.assume %f14 [range(%f14, 0, 2147483646)] : i32
+  %f17 = scalar.assume %f15 [range(%f15, 0, 262143)] : i32
+  %i18 = index.cast %f16 : i32 to index
+  %i19 = index.cast %f17 : i32 to index
+  %f20 = scalar.sitofp %f17 : i32 to f32
+  %f21 = index.cast %i4 : index to i32
+  %f22 = scalar.sitofp %f21 : i32 to f32
+  %f23 = scalar.mulf %f22, %k2 : f32
+  %f24 = scalar.expf<afn> %f23 : f32
+  %f25 = scalar.mulf %f20, %f24 : f32
+  %f26 = scalar.fmaf %f25, %k3, %k4 : f32
+  %f27 = scalar.fptosi %f26 : f32 to i32
+  %f28 = scalar.sitofp %f27 : i32 to f32
+  %f29 = scalar.mulf %f28, %k5 : f32
+  %f30 = scalar.subf %f25, %f29 : f32
+  %f31 = scalar.cosf<afn> %f30 : f32
+  %f32 = scalar.sinf<afn> %f30 : f32
+  %i33 = index.mul %i4, %k6 : index
+  %i34 = index.add %i33, %k7 : index
+  %i35 = index.assume %i34 [range(%i34, 192, 255)] : index
+  %f36 = view.load %m7[%i3, %i6, %i35] : view<[%tokens]x64x256xf32> -> f32
+  %i37 = index.add %i33, %k8 : index
+  %i38 = index.assume %i37 [range(%i37, 192, 255)] : index
+  %f39 = view.load %m7[%i3, %i6, %i38] : view<[%tokens]x64x256xf32> -> f32
+  %f40 = scalar.mulf %f36, %f31 : f32
+  %f41 = scalar.mulf %f39, %f32 : f32
+  %f42 = scalar.subf %f40, %f41 : f32
+  %f43 = scalar.mulf %f39, %f31 : f32
+  %f44 = scalar.fmaf %f36, %f32, %f43 : f32
+  %i45 = index.add %i33, %k9 : index
+  %i46 = index.assume %i45 [range(%i45, 512, 575)] : index
+  %f47 = scalar.fptrunc %f42 : f32 to f16
+  view.store %f47, %m8[%i3, %i6, %i46] : f16, view<[%tokens]x64x576xf16>
+  %i48 = index.add %i33, %k10 : index
+  %i49 = index.assume %i48 [range(%i48, 512, 575)] : index
+  %f50 = scalar.fptrunc %f44 : f32 to f16
+  view.store %f50, %m8[%i3, %i6, %i49] : f16, view<[%tokens]x64x576xf16>
+  kernel.return
+}
+"""
 bad = 0
 cases = [("from_the_start", 0, 128, 128), ("window_fills", 437, 180, 192), ("page_edge", 1023, 64, 64), ("odd_edge", 1211, 100, 128)]
-tests = {"p_": [], "": []}
+tests = {"p_": [], "d_": [], "": []}
 for tag, first, live, rows in cases:
     t = inputs(tag, first, live, rows, True)
     y = f"tensor<{rows}x{HEADS}x256xf16>"
     for kind, to in tests.items():
-        to.append(case(tag, [fused(tag, rows, "y", kind)], dict(types, **t), dict(y=y), sorted({rows // 32, HEADS * 256}),
+        to.append(case(tag, separate(tag, rows, "y") if kind == "d_" else [fused(tag, rows, "y", kind)], dict(types, **t), dict(y=y, **(dict(q=f"tensor<{rows}x{HEADS}x576xf16>", acc=f"tensor<{rows}x{HEADS}x512xf16>") if kind == "d_" else {})), sorted({rows, rows // 32, HEADS * 256}),
                           [f"  check.expect.approximate actual(%y) expected(%{tag}_want) atol(0.004) rtol(0.004) nan(different) : {y}, {t[f'{tag}_want']}"]))
 for v in variants:
     text = v.read_text()
-    mine = tests["p_" if "p_" in v.stem else ""]
+    mine = tests[v.stem[:2] if v.stem[:2] == "d_" else "p_" if "p_" in v.stem else ""]
+    if v.stem.startswith("d_"):
+        text = ROPE + text + kernel("g_hy_hg_q_h64") + kernel("g_hy_hg_vof_h64")
     if compile_only:
         p = run("loom-benchmark", f"{v.stem}.loom", text + "\n" + "\n".join(mine), "--dry-run")
         print(v.stem, p.returncode, p.stderr[:1500])
@@ -123,10 +211,6 @@ if not compile_only:
     t = inputs("speed", FIRST, ROWS, ROWS, False)
     y, st = f"tensor<{ROWS}x{HEADS}x256xf16>", f"tensor<{ROWS}x{HEADS}x576xf16>"
 
-    def kernel(name):
-        start = src.index(f'kernel.def export("{name}")')
-        return src[start:src.index("\n}\n", src.index("\n} launch(", start) + 3) + 3]
-
     def bench(tag, text, launch, fills, ints):
         t_ = {k: v for k, v in dict(types, **t).items() if k in launch[2]}
         p = run("loom-benchmark", f"b_{tag}.loom", text + "\n" + case("speed", [launch], t_, fills, ints) + "check.benchmark<@speed> @b_speed\n", "--benchmark=@b_speed", "--device=amdgpu", "--measure=dispatch_complete",
@@ -146,42 +230,10 @@ if not compile_only:
                               ("g_hy_attn_h64_w512_c", [*hg, "q", "speed_info", "sinks", "speed_kk", "speed_vt", "acc"], dict(q=st, acc=f"tensor<{ROWS}x{HEADS}x512xf16>")),
                               ("g_hy_hg_vof_h64", [*hg, f"i{HEADS * 256}", "acc", "wvb", "speed_gate", "speed_info", "y"], dict(acc=f"tensor<{ROWS}x{HEADS}x512xf16>", y=y))):
         old += bench(name, offset + kernel(name), (name, ROWS, args), fills, sorted({ROWS, HEADS * 256}))
-    # reads and writes over small footprints: does the 32 MB cache take them?
-    for mb in (1, 4, 12, 24, 48, 256):
-        for op in ("read", "write"):
-            reps, groups = 256 // mb, mb * 16
-            vt_ = f"view<{groups}x256x64xf32>"
-            body = "".join(f"  %j{i} = index.constant {16 * i} : index\n" for i in range(4))
-            if op == "read":
-                body += "".join(f"  %v{i} = vector.load %xv[%h, %l, %j{i}] : {vt_} -> vector<16xf32>\n" for i in range(4)) + "  %zf = scalar.constant 0.0 : f32\n"
-                body += "".join(f"  %d{i} = vector.dotf<reassoc|contract> %v{i}, %v{i}, {'%zf' if i == 0 else f'%d{i - 1}'} : vector<16xf32>, vector<16xf32>, f32\n" for i in range(4))
-                body += "  %inf = scalar.constant 1.0e30 : f32\n  %odd = scalar.cmpf ogt, %d3, %inf : f32\n  scf.if %odd {\n    view.store %d3, %xv[%h, %l, %j0] : f32, " + vt_ + "\n  }\n"
-            else:
-                body += "  %one = vector.splatf 1.0 : vector<16xf32>\n" + "".join(f"  vector.store %one, %xv[%h, %l, %j{i}] : vector<16xf32>, {vt_}\n" for i in range(4))
-            text = f"""kernel.def export("small") @small(%groups: index) {{
-  %c1 = index.constant 1 : index
-  %c256 = index.constant 256 : index
-  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
-}} launch(%groups_arg: index, %x: buffer) {{
-  %zero = index.constant 0 : offset
-  %n = index.constant {groups} : index
-  %gid = kernel.workgroup.id<x> : index
-  %h0 = index.rem %gid, %n : index
-  %h = index.assume %h0 [range(%h0, 0, {groups - 1})] : index
-  %lid = kernel.workitem.id<x> : index
-  %l = index.assume %lid [range(%lid, 0, 255)] : index
-  %xv = buffer.view %x[%zero] : buffer -> {vt_}
-{body}  kernel.return
-}}
-"""
-            total = groups * reps
-            p = run("loom-benchmark", "small.loom", text + case("speed", [("small", total, [f"i{total}", "x"])], {}, dict(x=f"tensor<{groups}x256x64xf32>"), [total]) + "check.benchmark<@speed> @b_speed\n", "--benchmark=@b_speed", "--device=amdgpu",
-                    "--measure=dispatch_complete", "--batch-size=16", "--input-ring-count=1", "--min-time-ms=1000", "--warmup-time-ms=300", "--max-batches=100000", "--stable-p90-to-p50-ppm=0")
-            try:
-                print(f"{op:5} {mb:4} MB: {total * 65536 / json.loads(p.stdout)['work_items'][0]['measurement']['operation_timing_ns']['p50']:.0f} GB/s", flush=True)
-            except (ValueError, KeyError, IndexError):
-                print(op, mb, "failed", (p.stderr or p.stdout)[-1200:])
     print(f"these three: {old / 1e6:.3f} ms (and g_hy_qr_h64)")
     for v in variants:
+        if v.stem.startswith("d_"):
+            bench(v.stem, v.read_text(), ("g_hy_attn_h64_w512_d", ROWS, [f"i{ROWS}", "q", "speed_info", "sinks", "speed_kk", "speed_vs", "acc"]), dict(q=st, acc=f"tensor<{ROWS}x{HEADS}x512xf16>"), [ROWS])
+            continue
         bench("fused " + v.stem, v.read_text(), fused("speed", ROWS, "y", v.stem), dict(y=y), sorted({ROWS // 32, HEADS * 256}))
 sys.exit(bad)
