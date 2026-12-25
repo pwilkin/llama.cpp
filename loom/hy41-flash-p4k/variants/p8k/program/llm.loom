@@ -39728,7 +39728,7 @@ kernel.def export("g_moe_gu_nvfp4_k1536_r4") @g_moe_gu_nvfp4_k1536_r4(%n: index,
   kernel.launch.config workgroups(%tokens, %row_groups, %c1) workgroup_size(%lanes, %c1, %c1) : index
 } launch(%n_arg: index, %tokens_arg: index, %ids: buffer, %x: buffer, %w: buffer, %w2: buffer, %y: buffer) {
   %n = index.assume %n_arg [range(%n_arg, 4, 262144), multiple_of(%n_arg, 4)] : index
-  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 65536)] : index
+  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 131072)] : index
   %group_id = kernel.workgroup.id<y> : index
   %a_id = kernel.workgroup.id<x> : index
   %a = index.assume %a_id [lt(%a_id, %tokens)] : index
@@ -43776,7 +43776,7 @@ kernel.def export("g_moe_gu_q8_0_k1536_r4") @g_moe_gu_q8_0_k1536_r4(%n: index, %
   kernel.launch.config workgroups(%tokens, %row_groups, %c1) workgroup_size(%lanes, %c1, %c1) : index
 } launch(%n_arg: index, %tokens_arg: index, %ids: buffer, %x: buffer, %w: buffer, %w2: buffer, %y: buffer) {
   %n = index.assume %n_arg [range(%n_arg, 4, 262144), multiple_of(%n_arg, 4)] : index
-  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 65536)] : index
+  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 131072)] : index
   %group_id = kernel.workgroup.id<y> : index
   %a_id = kernel.workgroup.id<x> : index
   %a = index.assume %a_id [lt(%a_id, %tokens)] : index
@@ -44215,7 +44215,7 @@ kernel.def export("g_moe_dn_nvfp4_k1536_r4") @g_moe_dn_nvfp4_k1536_r4(%n: index,
   kernel.launch.config workgroups(%tokens, %row_groups, %c1) workgroup_size(%lanes, %c1, %c1) : index
 } launch(%n_arg: index, %tokens_arg: index, %ids: buffer, %x: buffer, %w: buffer, %y: buffer) {
   %n = index.assume %n_arg [range(%n_arg, 4, 262144), multiple_of(%n_arg, 4)] : index
-  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 65536)] : index
+  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 131072)] : index
   %group_id = kernel.workgroup.id<y> : index
   %a_id = kernel.workgroup.id<x> : index
   %a = index.assume %a_id [lt(%a_id, %tokens)] : index
@@ -48118,7 +48118,7 @@ kernel.def export("g_moe_dn_q8_0_k1536_r4") @g_moe_dn_q8_0_k1536_r4(%n: index, %
   kernel.launch.config workgroups(%tokens, %row_groups, %c1) workgroup_size(%lanes, %c1, %c1) : index
 } launch(%n_arg: index, %tokens_arg: index, %ids: buffer, %x: buffer, %w: buffer, %y: buffer) {
   %n = index.assume %n_arg [range(%n_arg, 4, 262144), multiple_of(%n_arg, 4)] : index
-  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 65536)] : index
+  %tokens = index.assume %tokens_arg [range(%tokens_arg, 1, 131072)] : index
   %group_id = kernel.workgroup.id<y> : index
   %a_id = kernel.workgroup.id<x> : index
   %a = index.assume %a_id [lt(%a_id, %tokens)] : index

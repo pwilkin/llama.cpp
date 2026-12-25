@@ -196,7 +196,7 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
     %leading = scalar.ctlzi %below : i32
     %last_level = scalar.subi %bits32, %leading : i32
     %levels_all = scalar.addi %last_level, %one32 : i32
-    %level_cap = scalar.constant 14 : i32
+    %level_cap = scalar.constant 7 : i32
     %levels32 = scalar.minui %levels_all, %level_cap : i32
     %levels_b = scalar.assume %levels32 [range(%levels32, 1, 14)] : i32
     %levels = index.cast %levels_b : i32 to index
