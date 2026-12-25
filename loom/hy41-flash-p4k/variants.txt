@@ -1,6 +1,2 @@
+pool variants/pool
 all variants/all
-split variants/split
-y16 variants/y16
-d16 variants/d16
-all-b variants/all
-d16-b variants/d16
