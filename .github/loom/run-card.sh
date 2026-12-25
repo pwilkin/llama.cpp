@@ -246,6 +246,12 @@ run_variants() {
     try_variant branch-cpu "$ours" -- --device none --no-warmup -lzm on -lm mmap --no-repack -t 16
 }
 
+# peak rates of the device and of the prefill kernels of the card, on random data (no model is loaded)
+run_roofline() {
+    "$venv/bin/pip" install -q numpy
+    "$venv/bin/python" "$here/roofline/bench.py" "$CARD/program/llm.loom" "$venv/bin" "$WORK/roofline" "$OUT/roofline.json" 2>&1 | tee "$OUT/roofline.txt"
+}
+
 install_sdk
 case $mode in
     probe) ;;
@@ -256,5 +262,6 @@ case $mode in
     llama) run_llama ;;
     card+llama) run_card; run_llama ;;
     llama-variants) run_variants ;;
+    roofline) run_roofline ;;
     *) fail "unknown mode $mode" ;;
 esac
