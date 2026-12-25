@@ -1,6 +1,6 @@
 now .
-pad variants/x
-pad2 variants/x2
+fold variants/f
+foldpad variants/fx
 now-b .
-pad-b variants/x
-pad2-b variants/x2
+fold-b variants/f
+foldpad-b variants/fx
