@@ -4581,6 +4581,8 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   ref.release %ple_file : ref<@HalFile>
   ref.release %ple_requests : ref<@HalBuffer>
   %ple_ready_ptr = ref.borrow %ple_ready : ref<@HalFence> -> ptr<@HalFence>
+  func.call @ple_join(%ple_ready_ptr) : (ptr<@HalFence>)
+  ref.release %ple_ready : ref<@HalFence>
   %target = scf.if %verify -> (i64) {
     %vstage_table = view.load %verify_view[%eff_index] : view<128xi32> -> i32
     %vstage = scf.select %gated, %gated_stage, %vstage_table : i32
@@ -4611,8 +4613,6 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   } else {
     scf.yield %target : i64
   }
-  func.call @ple_join(%ple_ready_ptr) : (ptr<@HalFence>)
-  ref.release %ple_ready : ref<@HalFence>
   func.return %done : i64
 }
 

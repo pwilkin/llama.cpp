@@ -1,11 +1,6 @@
-base variants/base
-skip variants/sk
-bf16 variants/rh
-side1 variants/rho
-side2 .
-nowait variants/nojoin
-drop variants/drop
-base-b variants/base
-side2-b .
-nowait-b variants/nojoin
-drop-b variants/drop
+now .
+pad variants/x
+pad2 variants/x2
+now-b .
+pad-b variants/x
+pad2-b variants/x2

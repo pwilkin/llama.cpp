@@ -45553,7 +45553,7 @@ kernel.def export("g_draft_pick") @g_draft_pick(%groups: index) {
   %gc3 = index.constant 1 : index
   %gone = index.constant 1 : index
   kernel.launch.config workgroups(%groups, %gc1, %gc2) workgroup_size(%gc3, %gone, %gone) : index
-} launch(%groups_arg: index, %tokens_arg: index, %info: buffer, %hit: buffer, %pick: buffer) {
+} launch(%groups_arg: index, %tokens_arg: index, %info: buffer, %hit: buffer, %pick: buffer, %live_m: buffer, %live_d: buffer) {
   %k0 = scalar.constant 0 : i32
   %k1 = scalar.constant 1 : i32
   %k2 = index.constant 0 : offset
@@ -45576,9 +45576,13 @@ kernel.def export("g_draft_pick") @g_draft_pick(%groups: index) {
   }
   %b15 = scalar.cmpi sgt, %r6, %k0 : i32
   %s16 = scf.select %b15, %k0, %k1 : i32
-  view.store %s16, %m3[0] : i32, view<2xi32>
   %s17 = scf.select %b15, %k1, %k0 : i32
+  %m18 = buffer.view %live_m[%k2] : buffer -> view<1xi32>
+  view.store %s16, %m3[0] : i32, view<2xi32>
+  view.store %s16, %m18[0] : i32, view<1xi32>
+  %m19 = buffer.view %live_d[%k2] : buffer -> view<1xi32>
   view.store %s17, %m3[1] : i32, view<2xi32>
+  view.store %s17, %m19[0] : i32, view<1xi32>
   kernel.return
 }
 
@@ -76377,7 +76381,8 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   %pick = buffer.alloca<global> align(256) %pick_bytes : buffer
   kernel.launch @g_token_info[%t](%t, %spans, %metadata, %info) : [index](index, index, buffer, buffer)
   kernel.launch @g_draft_match[%t](%t, %pick_plane, %pick_half, %context, %pool, %tokens, %info, %t_origins, %t_arena, %hit) : [index](index, index, index, index, index, buffer, buffer, buffer, buffer, buffer)
-  kernel.launch @g_draft_pick[%c1](%c1, %t, %info, %hit, %pick) : [index](index, index, buffer, buffer, buffer)
+  %y_mlive = buffer.alloca<global> align(16) %live_bytes : buffer
+  kernel.launch @g_draft_pick[%c1](%c1, %t, %info, %hit, %pick, %mlive, %y_mlive) : [index](index, index, buffer, buffer, buffer, buffer, buffer)
   %pick_at = index.constant 0 : offset
   %pick_view = buffer.view %pick[%pick_at] : buffer -> view<2xi32>
   %pick_m = view.load %pick_view[0] : view<2xi32> -> i32
@@ -76392,10 +76397,7 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   %lvword = view.load %lvview[0] : view<1xi32> -> i32
   %lvok = scalar.assume %lvword [range(%lvword, 0, 8192)] : i32
   %lvn = index.cast %lvok : i32 to index
-  %lvfirst = index.cmp eq, %round, %c0 : index
-  %lvsel = scf.select %lvfirst, %c1, %lvn : index
-  %lvmin = index.min %lvsel, %c1 : index
-  %lvgo = index.mul %lvmin, %go_m : index
+  %lvgo = index.min %lvn, %c1 : index
   %lvg1 = index.mul %t, %lvgo : index
   kernel.launch @g_token_info[%lvg1](%t, %spans, %metadata, %info) : [index](index, index, buffer, buffer)
   %lvg2 = index.mul %t, %lvgo : index
@@ -77011,7 +77013,6 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   %y_low = buffer.alloca<global> align(256) %y_sz_low : buffer
   %y_sz_parts = index.scale %y_spans, %y_by7552 : index, offset -> offset
   %y_parts = buffer.alloca<global> align(256) %y_sz_parts : buffer
-  %y_mlive = buffer.alloca<global> align(16) %y_by4 : buffer
   %y_last_round = index.sub %y_depth, %y_c1 : index
   %y_conf_min = scalar.constant 0.35 : f32
   %y_sz_ids = index.scale %y_tp, %y_by4 : index, offset -> offset
@@ -78270,10 +78271,7 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   %y_dvword = view.load %y_dvview[0] : view<1xi32> -> i32
   %y_dvok = scalar.assume %y_dvword [range(%y_dvword, 0, 8192)] : i32
   %y_dvn = index.cast %y_dvok : i32 to index
-  %y_dvfirst = index.cmp eq, %y_round, %y_c0 : index
-  %y_dvsel = scf.select %y_dvfirst, %y_c1, %y_dvn : index
-  %y_dvmin = index.min %y_dvsel, %y_c1 : index
-  %y_dvgo = index.mul %y_dvmin, %go_d : index
+  %y_dvgo = index.min %y_dvn, %y_c1 : index
   %y_dvg1 = index.mul %y_spans, %y_dvgo : index
   kernel.launch @g_embed[%y_dvg1](%y_spans, %y_anchors, %y_w_token_embd, %y_w_lc_enorm, %y_ey, %y_en) : [index](index, buffer, view<394395648xi8>, view<3072xf32>, buffer, buffer)
   %y_dvg2 = index.mul %y_spans, %y_dvgo : index
