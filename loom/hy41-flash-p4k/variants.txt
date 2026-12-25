@@ -1,4 +1,1 @@
 last variants/last
-qrw variants/qrw
-all variants/all
-last-b variants/last

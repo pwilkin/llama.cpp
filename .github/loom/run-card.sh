@@ -136,9 +136,10 @@ serve_card() {
 
     curl -s "$url/metrics" > "$OUT/loom-metrics-ready$tag.txt"
     # shellcheck disable=SC2086
-    python3 "$here/client.py" run "$url" "$OUT/loom$tag.json" --check ${CLIENT_ARGS:-} || fail "Loom requests failed" "$OUT/loom-serve$tag.log"
+    python3 "$here/client.py" run "$url" "$OUT/loom$tag.json" --check ${CLIENT_ARGS:-} || state=failed
     curl -s "$url/v1/status" > "$OUT/loom-status$tag.json"
     curl -s "$url/metrics" > "$OUT/loom-metrics$tag.txt"
+    [ "$state" = ready ] || fail "Loom requests failed" "$OUT/loom-serve$tag.log"
     stop_server
 }
 
