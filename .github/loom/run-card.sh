@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Run a Loom card and/or llama.cpp on the same GGUF, one model in memory at a time.
-# usage: run-card.sh probe|card|card-variants|profile|profile-prefill|llama|card+llama|llama-variants
+# usage: run-card.sh probe|card|card-variants|profile|profile-prefill|timeline|llama|card+llama|llama-variants
 set -euo pipefail
 
-mode=${1:?usage: run-card.sh probe|card|card-variants|profile|profile-prefill|llama|card+llama|llama-variants}
+TIMELINE=
+mode=${1:?usage: run-card.sh probe|card|card-variants|profile|profile-prefill|timeline|llama|card+llama|llama-variants}
 here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
@@ -105,9 +106,10 @@ fetch_card() {
 
 # serves $WORK/card and runs the requests; $1 = suffix of the output files
 serve_card() {
-    local tag=${1:-} state=
+    local tag=${1:-} state= profile=()
+    [ -z "$TIMELINE" ] || profile=("--device_profiling_output=$OUT/timeline$tag.ireeprof")
     # shellcheck disable=SC2086
-    "$venv/bin/loom-serve" --model="$WORK/card" --device='amdgpu://?completion_spin_ns=4294967295' --listen="127.0.0.1:$port" $SERVE_ARGS > "$OUT/loom-serve$tag.log" 2>&1 &
+    "$venv/bin/loom-serve" --model="$WORK/card" --device='amdgpu://?completion_spin_ns=4294967295' --listen="127.0.0.1:$port" $SERVE_ARGS "${profile[@]}" > "$OUT/loom-serve$tag.log" 2>&1 &
     server_pid=$!
     sample_memory > "$OUT/loom-memory$tag.log" &
     sampler_pid=$!
@@ -149,6 +151,7 @@ run_card_variants() {
     fetch_card
     mv "$WORK/card" "$WORK/card-base"
     while read -r name dir settings; do
+        [[ -z "$TIMELINE" || $name != *-b ]] || continue
         rm -rf "$WORK/card"
         cp -al "$WORK/card-base" "$WORK/card"
         (cd "$CARD/$dir" && find . -type f \( -name '*.loom' -o -name model.json -o -name llm_config.json \) -not -path './variants/*') | while read -r f; do
@@ -168,6 +171,14 @@ profile_card() {
     CLIENT_ARGS=$1
     run_card
     python3 "$here/proftab.py" "$OUT/loom-serve.log" "$(jq "[.requests[].$2] | add" "$OUT/loom.json")" 80 | tee "$OUT/profile.txt"
+}
+
+# the start and end of every dispatch of one long prompt, for each variant (read the files with iree-profile)
+run_timeline() {
+    TIMELINE=1
+    SERVE_ARGS+=" --device_profiling_mode=queue-events,dispatch-events,executable-metadata --device_profiling_flush_interval_ms=5"
+    CLIENT_ARGS="--only document --once --max-tokens 8"
+    run_card_variants
 }
 
 find_gguf() {
@@ -268,6 +279,7 @@ case $mode in
     card-variants) run_card_variants ;;
     profile) profile_card "--only capital,code,polish --once" completion_tokens ;;
     profile-prefill) profile_card "--only document --once --max-tokens 8" prompt_tokens ;;
+    timeline) run_timeline ;;
     llama) run_llama ;;
     card+llama) run_card; run_llama ;;
     llama-variants) run_variants ;;

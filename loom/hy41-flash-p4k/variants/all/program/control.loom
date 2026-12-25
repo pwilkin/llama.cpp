@@ -3155,7 +3155,7 @@ func.def @plain_epoch(%control_state: buffer, %shape: i32, %proposes: i32, %veri
   view.store %residual, %ple_buffers[0] : ptr<@HalBuffer>, view<1xptr<@HalBuffer>>
   %ple_c0 = scalar.constant 0 : i64
   %ple_rest = scalar.constant -1 : i64
-  %ple_staged_at = scalar.constant 25165824 : i64
+  %ple_staged_at = scalar.constant 50331648 : i64
   view.store %ple_staged_at, %ple_buffer_windows[0] : i64, view<2xi64>
   view.store %ple_rest, %ple_buffer_windows[1] : i64, view<2xi64>
   %ple_layout_at = index.constant 88 : offset
@@ -4567,7 +4567,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   view.store %residual, %ple_buffers[0] : ptr<@HalBuffer>, view<1xptr<@HalBuffer>>
   %ple_c0 = scalar.constant 0 : i64
   %ple_rest = scalar.constant -1 : i64
-  %ple_staged_at = scalar.constant 25165824 : i64
+  %ple_staged_at = scalar.constant 50331648 : i64
   view.store %ple_staged_at, %ple_buffer_windows[0] : i64, view<2xi64>
   view.store %ple_rest, %ple_buffer_windows[1] : i64, view<2xi64>
   %ple_layout_at = index.constant 88 : offset

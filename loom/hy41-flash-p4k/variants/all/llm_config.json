@@ -178,7 +178,7 @@
   "mtp": 1,
   "planes": 49,
   "index_plane": 42,
-  "staged_at": 25165824,
+  "staged_at": 50331648,
   "engram": {
    "layers": [
     1,
@@ -333,11 +333,11 @@
     10313201
    ],
    "pad": 91804,
-   "map": "Hy4.1-flash-SPARK-4Bit-engram-map.gguf",
+   "map": "hdr/Hy4.1-flash-SPARK-4Bit-engram-map.gguf",
    "table_bytes": 67320654432
   }
  },
- "prefill_capacity": 2048,
+ "prefill_capacity": 4096,
  "model_id": "hy4.1-flash",
  "draft": {
   "kind": "mtp",
@@ -364,7 +364,11 @@
    "hrx_loom": "0.3.0",
    "fingerprint": "5f6a661bf0a99902",
    "verified": false
-  }
+  },
+  "dirty_choices": [
+   "mla.projections.matvec_rows",
+   "moe.route.bf16_copy"
+  ]
  },
  "sdk": {
   "hrx_loom": "0.3.0",
