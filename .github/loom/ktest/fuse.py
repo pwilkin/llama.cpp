@@ -1,5 +1,6 @@
 """The fused attention kernel of the sliding layers (queries, attention, value projection, gate) against NumPy, then its speed next to the kernels it replaces.
-usage: fuse.py KERNEL_DIR LLM_LOOM TOOLS_DIR WORK_DIR [--compile-only]     KERNEL_DIR/*.loom: one variant of @g_hy_sw_h64_w512 each"""
+usage: fuse.py KERNEL_DIR LLM_LOOM TOOLS_DIR WORK_DIR [--compile-only]     KERNEL_DIR/*.loom: one variant of @g_hy_sw_h64_w512 each
+(p_*: reads %vt with a page's even positions first; cut_*: a part is left out, timing only)"""
 import json
 import re
 import subprocess
@@ -46,6 +47,7 @@ def inputs(tag, first, live, rows, check):
     info = np.array([[0, first + i, 1, 0] if i < live else [-1, 0, 0, -1] for i in range(rows)], np.int32)
     qb, gate = (rng.normal(size=(rows, HEADS, 256)).astype(np.float32) for _ in range(2))
     a = dict(info=info, qb=qb, gate=gate, kk=kk.reshape(n, 16, 576), vt=kk[:, :512].reshape(n, 16, 512).transpose(0, 2, 1))
+    a["vs"] = a["vt"][:, :, [*range(0, 16, 2), *range(1, 16, 2)]]
     if check:
         q = np.einsum("thk,hrk->thr", qb[:live, :, :192], dense(wkb).reshape(HEADS, 512, 192), optimize=True)
         ang = (first + np.arange(live))[:, None] * 10000.0 ** (-2 * np.arange(32) / 64)
@@ -84,26 +86,30 @@ def run(tool, name, text, *args):
     return subprocess.run([tools / tool, name, *args], cwd=work, capture_output=True, text=True)
 
 
-def fused(tag, rows, y):
-    return (NAME, rows // 32, [f"i{rows // 32}", f"i{HEADS * 256}", f"{tag}_qb", "wkb", f"{tag}_info", "sinks", f"{tag}_kk", f"{tag}_vt", "wvb", f"{tag}_gate", y])
+def fused(tag, rows, y, v):
+    return (NAME, rows // 32, [f"i{rows // 32}", f"i{HEADS * 256}", f"{tag}_qb", "wkb", f"{tag}_info", "sinks", f"{tag}_kk", f"{tag}_{'vs' if 'p_' in v else 'vt'}", "wvb", f"{tag}_gate", y])
 
 
 bad = 0
 cases = [("from_the_start", 0, 128, 128), ("window_fills", 437, 180, 192), ("page_edge", 1023, 64, 64), ("odd_edge", 1211, 100, 128)]
-tests = []
+tests = {"p_": [], "": []}
 for tag, first, live, rows in cases:
     t = inputs(tag, first, live, rows, True)
     y = f"tensor<{rows}x{HEADS}x256xf16>"
-    tests.append(case(tag, [fused(tag, rows, "y")], dict(types, **t), dict(y=y), sorted({rows // 32, HEADS * 256}),
-                      [f"  check.expect.approximate actual(%y) expected(%{tag}_want) atol(0.004) rtol(0.004) nan(different) : {y}, {t[f'{tag}_want']}"]))
+    for kind, to in tests.items():
+        to.append(case(tag, [fused(tag, rows, "y", kind)], dict(types, **t), dict(y=y), sorted({rows // 32, HEADS * 256}),
+                          [f"  check.expect.approximate actual(%y) expected(%{tag}_want) atol(0.004) rtol(0.004) nan(different) : {y}, {t[f'{tag}_want']}"]))
 for v in variants:
     text = v.read_text()
+    mine = tests["p_" if "p_" in v.stem else ""]
     if compile_only:
-        p = run("loom-benchmark", f"{v.stem}.loom", text + "\n" + "\n".join(tests), "--dry-run")
+        p = run("loom-benchmark", f"{v.stem}.loom", text + "\n" + "\n".join(mine), "--dry-run")
         print(v.stem, p.returncode, p.stderr[:1500])
         bad |= p.returncode
         continue
-    p = run("loom-test", f"{v.stem}.loom", text + "\n" + "\n".join(tests), "--device=amdgpu")
+    if v.stem.startswith("cut_"):
+        continue
+    p = run("loom-test", f"{v.stem}.loom", text + "\n" + "\n".join(mine), "--device=amdgpu")
     bad |= p.returncode
     try:
         for s in json.loads(p.stdout)["samples"]:
@@ -140,7 +146,42 @@ if not compile_only:
                               ("g_hy_attn_h64_w512_c", [*hg, "q", "speed_info", "sinks", "speed_kk", "speed_vt", "acc"], dict(q=st, acc=f"tensor<{ROWS}x{HEADS}x512xf16>")),
                               ("g_hy_hg_vof_h64", [*hg, f"i{HEADS * 256}", "acc", "wvb", "speed_gate", "speed_info", "y"], dict(acc=f"tensor<{ROWS}x{HEADS}x512xf16>", y=y))):
         old += bench(name, offset + kernel(name), (name, ROWS, args), fills, sorted({ROWS, HEADS * 256}))
+    # reads and writes over small footprints: does the 32 MB cache take them?
+    for mb in (1, 4, 12, 24, 48, 256):
+        for op in ("read", "write"):
+            reps, groups = 256 // mb, mb * 16
+            vt_ = f"view<{groups}x256x64xf32>"
+            body = "".join(f"  %j{i} = index.constant {16 * i} : index\n" for i in range(4))
+            if op == "read":
+                body += "".join(f"  %v{i} = vector.load %xv[%h, %l, %j{i}] : {vt_} -> vector<16xf32>\n" for i in range(4)) + "  %zf = scalar.constant 0.0 : f32\n"
+                body += "".join(f"  %d{i} = vector.dotf<reassoc|contract> %v{i}, %v{i}, {'%zf' if i == 0 else f'%d{i - 1}'} : vector<16xf32>, vector<16xf32>, f32\n" for i in range(4))
+                body += "  %inf = scalar.constant 1.0e30 : f32\n  %odd = scalar.cmpf ogt, %d3, %inf : f32\n  scf.if %odd {\n    view.store %d3, %xv[%h, %l, %j0] : f32, " + vt_ + "\n  }\n"
+            else:
+                body += "  %one = vector.splatf 1.0 : vector<16xf32>\n" + "".join(f"  vector.store %one, %xv[%h, %l, %j{i}] : vector<16xf32>, {vt_}\n" for i in range(4))
+            text = f"""kernel.def export("small") @small(%groups: index) {{
+  %c1 = index.constant 1 : index
+  %c256 = index.constant 256 : index
+  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+}} launch(%groups_arg: index, %x: buffer) {{
+  %zero = index.constant 0 : offset
+  %n = index.constant {groups} : index
+  %gid = kernel.workgroup.id<x> : index
+  %h0 = index.rem %gid, %n : index
+  %h = index.assume %h0 [range(%h0, 0, {groups - 1})] : index
+  %lid = kernel.workitem.id<x> : index
+  %l = index.assume %lid [range(%lid, 0, 255)] : index
+  %xv = buffer.view %x[%zero] : buffer -> {vt_}
+{body}  kernel.return
+}}
+"""
+            total = groups * reps
+            p = run("loom-benchmark", "small.loom", text + case("speed", [("small", total, [f"i{total}", "x"])], {}, dict(x=f"tensor<{groups}x256x64xf32>"), [total]) + "check.benchmark<@speed> @b_speed\n", "--benchmark=@b_speed", "--device=amdgpu",
+                    "--measure=dispatch_complete", "--batch-size=16", "--input-ring-count=1", "--min-time-ms=1000", "--warmup-time-ms=300", "--max-batches=100000", "--stable-p90-to-p50-ppm=0")
+            try:
+                print(f"{op:5} {mb:4} MB: {total * 65536 / json.loads(p.stdout)['work_items'][0]['measurement']['operation_timing_ns']['p50']:.0f} GB/s", flush=True)
+            except (ValueError, KeyError, IndexError):
+                print(op, mb, "failed", (p.stderr or p.stdout)[-1200:])
     print(f"these three: {old / 1e6:.3f} ms (and g_hy_qr_h64)")
     for v in variants:
-        bench("fused " + v.stem, v.read_text(), fused("speed", ROWS, "y"), dict(y=y), sorted({ROWS // 32, HEADS * 256}))
+        bench("fused " + v.stem, v.read_text(), fused("speed", ROWS, "y", v.stem), dict(y=y), sorted({ROWS // 32, HEADS * 256}))
 sys.exit(bad)
