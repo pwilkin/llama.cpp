@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Changes the prefill chunk of an installed card. usage: set.py CARD prefill=N (the programs must be built for at least N)"""
-import re
+"""Changes execution settings of an installed card. usage: set.py CARD [prefill=N] [sessions=N]
+prefill: the prefill chunk (the programs must be built for at least N); sessions: most simultaneous conversations (the programs' HY_SESSIONS)"""
+import json
 import sys
 from pathlib import Path
 
-path, size = Path(sys.argv[1]) / "model.json", int(sys.argv[2].removeprefix("prefill="))
-text, n = re.subn(r'("prefill_capacity": )\d+', rf"\g<1>{size}", path.read_text())
-assert n == 1, n
+KEYS = {"prefill": "prefill_capacity", "sessions": "max_sessions"}
+path = Path(sys.argv[1]) / "model.json"
+card = json.loads(path.read_text())
+for setting in sys.argv[2:]:
+    key, value = setting.split("=")
+    for preset in card["presets"].values():
+        preset["execution"][KEYS[key]] = int(value)
 path.unlink()  # the file can be a hard link to another copy of the card
-path.write_text(text)
+path.write_text(json.dumps(card, indent=2, ensure_ascii=False) + "\n")
