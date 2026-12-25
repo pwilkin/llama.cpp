@@ -242,278 +242,314 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
         %f161 = vector.load %m130[%k27] : view<576xf16> -> vector<16xf16>
         %f162 = vector.load %m62[%i3, %i133, %k27] : view<[%tokens]x64x576xf16> -> vector<16xf16>
         %f163 = vector.load %m62[%i3, %i136, %k27] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f164 = vector.load %m130[%k28] : view<576xf16> -> vector<16xf16>
-        %f165 = vector.load %m62[%i3, %i133, %k28] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f166 = vector.load %m62[%i3, %i136, %k28] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f167 = vector.load %m130[%k29] : view<576xf16> -> vector<16xf16>
-        %f168 = vector.load %m62[%i3, %i133, %k29] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f169 = vector.load %m62[%i3, %i136, %k29] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f170 = vector.load %m130[%k30] : view<576xf16> -> vector<16xf16>
-        %f171 = vector.load %m62[%i3, %i133, %k30] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f172 = vector.load %m62[%i3, %i136, %k30] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f173 = vector.load %m130[%k31] : view<576xf16> -> vector<16xf16>
-        %f174 = vector.load %m62[%i3, %i133, %k31] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f175 = vector.load %m62[%i3, %i136, %k31] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f176 = vector.load %m130[%k32] : view<576xf16> -> vector<16xf16>
-        %f177 = vector.load %m62[%i3, %i133, %k32] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f178 = vector.load %m62[%i3, %i136, %k32] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f179 = vector.load %m130[%k33] : view<576xf16> -> vector<16xf16>
-        %f180 = vector.load %m62[%i3, %i133, %k33] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f181 = vector.load %m62[%i3, %i136, %k33] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f182 = vector.fragment<lhs> %f149 shape [%k2, %k2] : vector<16xf16>
-        %f183 = vector.fragment<rhs> %f150 shape [%k2, %k2] : vector<16xf16>
-        %f184 = vector.mma %f182, %f183, %f72 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f185 = vector.fragment<rhs> %f151 shape [%k2, %k2] : vector<16xf16>
-        %f186 = vector.mma %f182, %f185, %f72 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f187 = vector.load %m130[%k34] : view<576xf16> -> vector<16xf16>
-        %f188 = vector.load %m62[%i3, %i133, %k34] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f189 = vector.load %m62[%i3, %i136, %k34] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f190 = vector.fragment<lhs> %f152 shape [%k2, %k2] : vector<16xf16>
-        %f191 = vector.fragment<rhs> %f153 shape [%k2, %k2] : vector<16xf16>
-        %f192 = vector.mma %f190, %f191, %f184 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f193 = vector.fragment<rhs> %f154 shape [%k2, %k2] : vector<16xf16>
-        %f194 = vector.mma %f190, %f193, %f186 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f195 = vector.load %m130[%k35] : view<576xf16> -> vector<16xf16>
-        %f196 = vector.load %m62[%i3, %i133, %k35] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f197 = vector.load %m62[%i3, %i136, %k35] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f198 = vector.fragment<lhs> %f155 shape [%k2, %k2] : vector<16xf16>
-        %f199 = vector.fragment<rhs> %f156 shape [%k2, %k2] : vector<16xf16>
-        %f200 = vector.mma %f198, %f199, %f192 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f201 = vector.fragment<rhs> %f157 shape [%k2, %k2] : vector<16xf16>
-        %f202 = vector.mma %f198, %f201, %f194 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f203 = vector.load %m130[%k36] : view<576xf16> -> vector<16xf16>
-        %f204 = vector.load %m62[%i3, %i133, %k36] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f205 = vector.load %m62[%i3, %i136, %k36] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f206 = vector.fragment<lhs> %f158 shape [%k2, %k2] : vector<16xf16>
-        %f207 = vector.fragment<rhs> %f159 shape [%k2, %k2] : vector<16xf16>
-        %f208 = vector.mma %f206, %f207, %f200 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f209 = vector.fragment<rhs> %f160 shape [%k2, %k2] : vector<16xf16>
-        %f210 = vector.mma %f206, %f209, %f202 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f211 = vector.load %m130[%k37] : view<576xf16> -> vector<16xf16>
-        %f212 = vector.load %m62[%i3, %i133, %k37] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f213 = vector.load %m62[%i3, %i136, %k37] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f214 = vector.fragment<lhs> %f161 shape [%k2, %k2] : vector<16xf16>
-        %f215 = vector.fragment<rhs> %f162 shape [%k2, %k2] : vector<16xf16>
-        %f216 = vector.mma %f214, %f215, %f208 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f217 = vector.fragment<rhs> %f163 shape [%k2, %k2] : vector<16xf16>
-        %f218 = vector.mma %f214, %f217, %f210 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f219 = vector.load %m130[%k38] : view<576xf16> -> vector<16xf16>
-        %f220 = vector.load %m62[%i3, %i133, %k38] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f221 = vector.load %m62[%i3, %i136, %k38] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f222 = vector.fragment<lhs> %f164 shape [%k2, %k2] : vector<16xf16>
-        %f223 = vector.fragment<rhs> %f165 shape [%k2, %k2] : vector<16xf16>
-        %f224 = vector.mma %f222, %f223, %f216 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f225 = vector.fragment<rhs> %f166 shape [%k2, %k2] : vector<16xf16>
-        %f226 = vector.mma %f222, %f225, %f218 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f227 = vector.load %m130[%k39] : view<576xf16> -> vector<16xf16>
-        %f228 = vector.load %m62[%i3, %i133, %k39] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f229 = vector.load %m62[%i3, %i136, %k39] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f230 = vector.fragment<lhs> %f167 shape [%k2, %k2] : vector<16xf16>
-        %f231 = vector.fragment<rhs> %f168 shape [%k2, %k2] : vector<16xf16>
-        %f232 = vector.mma %f230, %f231, %f224 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f233 = vector.fragment<rhs> %f169 shape [%k2, %k2] : vector<16xf16>
-        %f234 = vector.mma %f230, %f233, %f226 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f235 = vector.load %m130[%k40] : view<576xf16> -> vector<16xf16>
-        %f236 = vector.load %m62[%i3, %i133, %k40] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f237 = vector.load %m62[%i3, %i136, %k40] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f238 = vector.fragment<lhs> %f170 shape [%k2, %k2] : vector<16xf16>
-        %f239 = vector.fragment<rhs> %f171 shape [%k2, %k2] : vector<16xf16>
-        %f240 = vector.mma %f238, %f239, %f232 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f241 = vector.fragment<rhs> %f172 shape [%k2, %k2] : vector<16xf16>
-        %f242 = vector.mma %f238, %f241, %f234 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f243 = vector.load %m130[%k41] : view<576xf16> -> vector<16xf16>
-        %f244 = vector.load %m62[%i3, %i133, %k41] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f245 = vector.load %m62[%i3, %i136, %k41] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f246 = vector.fragment<lhs> %f173 shape [%k2, %k2] : vector<16xf16>
-        %f247 = vector.fragment<rhs> %f174 shape [%k2, %k2] : vector<16xf16>
-        %f248 = vector.mma %f246, %f247, %f240 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f249 = vector.fragment<rhs> %f175 shape [%k2, %k2] : vector<16xf16>
-        %f250 = vector.mma %f246, %f249, %f242 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f251 = vector.load %m130[%k42] : view<576xf16> -> vector<16xf16>
-        %f252 = vector.load %m62[%i3, %i133, %k42] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f253 = vector.load %m62[%i3, %i136, %k42] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f254 = vector.fragment<lhs> %f176 shape [%k2, %k2] : vector<16xf16>
-        %f255 = vector.fragment<rhs> %f177 shape [%k2, %k2] : vector<16xf16>
-        %f256 = vector.mma %f254, %f255, %f248 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f257 = vector.fragment<rhs> %f178 shape [%k2, %k2] : vector<16xf16>
-        %f258 = vector.mma %f254, %f257, %f250 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f259 = vector.load %m130[%k43] : view<576xf16> -> vector<16xf16>
-        %f260 = vector.load %m62[%i3, %i133, %k43] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f261 = vector.load %m62[%i3, %i136, %k43] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f262 = vector.fragment<lhs> %f179 shape [%k2, %k2] : vector<16xf16>
-        %f263 = vector.fragment<rhs> %f180 shape [%k2, %k2] : vector<16xf16>
-        %f264 = vector.mma %f262, %f263, %f256 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f265 = vector.fragment<rhs> %f181 shape [%k2, %k2] : vector<16xf16>
-        %f266 = vector.mma %f262, %f265, %f258 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f267 = vector.load %m130[%k44] : view<576xf16> -> vector<16xf16>
-        %f268 = vector.load %m62[%i3, %i133, %k44] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f269 = vector.load %m62[%i3, %i136, %k44] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f270 = vector.fragment<lhs> %f187 shape [%k2, %k2] : vector<16xf16>
-        %f271 = vector.fragment<rhs> %f188 shape [%k2, %k2] : vector<16xf16>
-        %f272 = vector.mma %f270, %f271, %f264 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f273 = vector.fragment<rhs> %f189 shape [%k2, %k2] : vector<16xf16>
-        %f274 = vector.mma %f270, %f273, %f266 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f275 = vector.load %m130[%k45] : view<576xf16> -> vector<16xf16>
-        %f276 = vector.load %m62[%i3, %i133, %k45] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f277 = vector.load %m62[%i3, %i136, %k45] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f278 = vector.fragment<lhs> %f195 shape [%k2, %k2] : vector<16xf16>
-        %f279 = vector.fragment<rhs> %f196 shape [%k2, %k2] : vector<16xf16>
-        %f280 = vector.mma %f278, %f279, %f272 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f281 = vector.fragment<rhs> %f197 shape [%k2, %k2] : vector<16xf16>
-        %f282 = vector.mma %f278, %f281, %f274 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f283 = vector.load %m130[%k46] : view<576xf16> -> vector<16xf16>
-        %f284 = vector.load %m62[%i3, %i133, %k46] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f285 = vector.load %m62[%i3, %i136, %k46] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f286 = vector.fragment<lhs> %f203 shape [%k2, %k2] : vector<16xf16>
-        %f287 = vector.fragment<rhs> %f204 shape [%k2, %k2] : vector<16xf16>
-        %f288 = vector.mma %f286, %f287, %f280 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f289 = vector.fragment<rhs> %f205 shape [%k2, %k2] : vector<16xf16>
-        %f290 = vector.mma %f286, %f289, %f282 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f291 = vector.load %m130[%k47] : view<576xf16> -> vector<16xf16>
-        %f292 = vector.load %m62[%i3, %i133, %k47] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f293 = vector.load %m62[%i3, %i136, %k47] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f294 = vector.fragment<lhs> %f211 shape [%k2, %k2] : vector<16xf16>
-        %f295 = vector.fragment<rhs> %f212 shape [%k2, %k2] : vector<16xf16>
-        %f296 = vector.mma %f294, %f295, %f288 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f297 = vector.fragment<rhs> %f213 shape [%k2, %k2] : vector<16xf16>
-        %f298 = vector.mma %f294, %f297, %f290 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f299 = vector.load %m130[%k48] : view<576xf16> -> vector<16xf16>
-        %f300 = vector.load %m62[%i3, %i133, %k48] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f301 = vector.load %m62[%i3, %i136, %k48] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f302 = vector.fragment<lhs> %f219 shape [%k2, %k2] : vector<16xf16>
-        %f303 = vector.fragment<rhs> %f220 shape [%k2, %k2] : vector<16xf16>
-        %f304 = vector.mma %f302, %f303, %f296 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f305 = vector.fragment<rhs> %f221 shape [%k2, %k2] : vector<16xf16>
-        %f306 = vector.mma %f302, %f305, %f298 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f307 = vector.load %m130[%k49] : view<576xf16> -> vector<16xf16>
-        %f308 = vector.load %m62[%i3, %i133, %k49] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f309 = vector.load %m62[%i3, %i136, %k49] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f310 = vector.fragment<lhs> %f227 shape [%k2, %k2] : vector<16xf16>
-        %f311 = vector.fragment<rhs> %f228 shape [%k2, %k2] : vector<16xf16>
-        %f312 = vector.mma %f310, %f311, %f304 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f313 = vector.fragment<rhs> %f229 shape [%k2, %k2] : vector<16xf16>
-        %f314 = vector.mma %f310, %f313, %f306 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f315 = vector.load %m130[%k50] : view<576xf16> -> vector<16xf16>
-        %f316 = vector.load %m62[%i3, %i133, %k50] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f317 = vector.load %m62[%i3, %i136, %k50] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f318 = vector.fragment<lhs> %f235 shape [%k2, %k2] : vector<16xf16>
-        %f319 = vector.fragment<rhs> %f236 shape [%k2, %k2] : vector<16xf16>
-        %f320 = vector.mma %f318, %f319, %f312 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f321 = vector.fragment<rhs> %f237 shape [%k2, %k2] : vector<16xf16>
-        %f322 = vector.mma %f318, %f321, %f314 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f323 = vector.load %m130[%k51] : view<576xf16> -> vector<16xf16>
-        %f324 = vector.load %m62[%i3, %i133, %k51] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f325 = vector.load %m62[%i3, %i136, %k51] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f326 = vector.fragment<lhs> %f243 shape [%k2, %k2] : vector<16xf16>
-        %f327 = vector.fragment<rhs> %f244 shape [%k2, %k2] : vector<16xf16>
-        %f328 = vector.mma %f326, %f327, %f320 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f329 = vector.fragment<rhs> %f245 shape [%k2, %k2] : vector<16xf16>
-        %f330 = vector.mma %f326, %f329, %f322 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f331 = vector.load %m130[%k52] : view<576xf16> -> vector<16xf16>
-        %f332 = vector.load %m62[%i3, %i133, %k52] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f333 = vector.load %m62[%i3, %i136, %k52] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f334 = vector.fragment<lhs> %f251 shape [%k2, %k2] : vector<16xf16>
-        %f335 = vector.fragment<rhs> %f252 shape [%k2, %k2] : vector<16xf16>
-        %f336 = vector.mma %f334, %f335, %f328 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f337 = vector.fragment<rhs> %f253 shape [%k2, %k2] : vector<16xf16>
-        %f338 = vector.mma %f334, %f337, %f330 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f339 = vector.load %m130[%k53] : view<576xf16> -> vector<16xf16>
-        %f340 = vector.load %m62[%i3, %i133, %k53] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f341 = vector.load %m62[%i3, %i136, %k53] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f342 = vector.fragment<lhs> %f259 shape [%k2, %k2] : vector<16xf16>
-        %f343 = vector.fragment<rhs> %f260 shape [%k2, %k2] : vector<16xf16>
-        %f344 = vector.mma %f342, %f343, %f336 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f345 = vector.fragment<rhs> %f261 shape [%k2, %k2] : vector<16xf16>
-        %f346 = vector.mma %f342, %f345, %f338 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f347 = vector.load %m130[%k54] : view<576xf16> -> vector<16xf16>
-        %f348 = vector.load %m62[%i3, %i133, %k54] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f349 = vector.load %m62[%i3, %i136, %k54] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f350 = vector.fragment<lhs> %f267 shape [%k2, %k2] : vector<16xf16>
-        %f351 = vector.fragment<rhs> %f268 shape [%k2, %k2] : vector<16xf16>
-        %f352 = vector.mma %f350, %f351, %f344 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f353 = vector.fragment<rhs> %f269 shape [%k2, %k2] : vector<16xf16>
-        %f354 = vector.mma %f350, %f353, %f346 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f355 = vector.load %m130[%k55] : view<576xf16> -> vector<16xf16>
-        %f356 = vector.load %m62[%i3, %i133, %k55] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f357 = vector.load %m62[%i3, %i136, %k55] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f358 = vector.fragment<lhs> %f275 shape [%k2, %k2] : vector<16xf16>
-        %f359 = vector.fragment<rhs> %f276 shape [%k2, %k2] : vector<16xf16>
-        %f360 = vector.mma %f358, %f359, %f352 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f361 = vector.fragment<rhs> %f277 shape [%k2, %k2] : vector<16xf16>
-        %f362 = vector.mma %f358, %f361, %f354 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f363 = vector.load %m130[%k56] : view<576xf16> -> vector<16xf16>
-        %f364 = vector.load %m62[%i3, %i133, %k56] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f365 = vector.load %m62[%i3, %i136, %k56] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f366 = vector.fragment<lhs> %f283 shape [%k2, %k2] : vector<16xf16>
-        %f367 = vector.fragment<rhs> %f284 shape [%k2, %k2] : vector<16xf16>
-        %f368 = vector.mma %f366, %f367, %f360 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f369 = vector.fragment<rhs> %f285 shape [%k2, %k2] : vector<16xf16>
-        %f370 = vector.mma %f366, %f369, %f362 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f371 = vector.load %m130[%k57] : view<576xf16> -> vector<16xf16>
-        %f372 = vector.load %m62[%i3, %i133, %k57] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f373 = vector.load %m62[%i3, %i136, %k57] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f374 = vector.fragment<lhs> %f291 shape [%k2, %k2] : vector<16xf16>
-        %f375 = vector.fragment<rhs> %f292 shape [%k2, %k2] : vector<16xf16>
-        %f376 = vector.mma %f374, %f375, %f368 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f377 = vector.fragment<rhs> %f293 shape [%k2, %k2] : vector<16xf16>
-        %f378 = vector.mma %f374, %f377, %f370 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f379 = vector.load %m130[%k58] : view<576xf16> -> vector<16xf16>
-        %f380 = vector.load %m62[%i3, %i133, %k58] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f381 = vector.load %m62[%i3, %i136, %k58] : view<[%tokens]x64x576xf16> -> vector<16xf16>
-        %f382 = vector.fragment<lhs> %f299 shape [%k2, %k2] : vector<16xf16>
-        %f383 = vector.fragment<rhs> %f300 shape [%k2, %k2] : vector<16xf16>
-        %f384 = vector.mma %f382, %f383, %f376 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f385 = vector.fragment<rhs> %f301 shape [%k2, %k2] : vector<16xf16>
-        %f386 = vector.mma %f382, %f385, %f378 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f387 = vector.fragment<lhs> %f307 shape [%k2, %k2] : vector<16xf16>
-        %f388 = vector.fragment<rhs> %f308 shape [%k2, %k2] : vector<16xf16>
-        %f389 = vector.mma %f387, %f388, %f384 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f390 = vector.fragment<rhs> %f309 shape [%k2, %k2] : vector<16xf16>
-        %f391 = vector.mma %f387, %f390, %f386 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f392 = vector.fragment<lhs> %f315 shape [%k2, %k2] : vector<16xf16>
-        %f393 = vector.fragment<rhs> %f316 shape [%k2, %k2] : vector<16xf16>
-        %f394 = vector.mma %f392, %f393, %f389 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f395 = vector.fragment<rhs> %f317 shape [%k2, %k2] : vector<16xf16>
-        %f396 = vector.mma %f392, %f395, %f391 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f397 = vector.fragment<lhs> %f323 shape [%k2, %k2] : vector<16xf16>
-        %f398 = vector.fragment<rhs> %f324 shape [%k2, %k2] : vector<16xf16>
-        %f399 = vector.mma %f397, %f398, %f394 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f400 = vector.fragment<rhs> %f325 shape [%k2, %k2] : vector<16xf16>
-        %f401 = vector.mma %f397, %f400, %f396 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f402 = vector.fragment<lhs> %f331 shape [%k2, %k2] : vector<16xf16>
-        %f403 = vector.fragment<rhs> %f332 shape [%k2, %k2] : vector<16xf16>
-        %f404 = vector.mma %f402, %f403, %f399 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f405 = vector.fragment<rhs> %f333 shape [%k2, %k2] : vector<16xf16>
-        %f406 = vector.mma %f402, %f405, %f401 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f407 = vector.fragment<lhs> %f339 shape [%k2, %k2] : vector<16xf16>
-        %f408 = vector.fragment<rhs> %f340 shape [%k2, %k2] : vector<16xf16>
-        %f409 = vector.mma %f407, %f408, %f404 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f410 = vector.fragment<rhs> %f341 shape [%k2, %k2] : vector<16xf16>
-        %f411 = vector.mma %f407, %f410, %f406 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f412 = vector.fragment<lhs> %f347 shape [%k2, %k2] : vector<16xf16>
-        %f413 = vector.fragment<rhs> %f348 shape [%k2, %k2] : vector<16xf16>
-        %f414 = vector.mma %f412, %f413, %f409 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f415 = vector.fragment<rhs> %f349 shape [%k2, %k2] : vector<16xf16>
-        %f416 = vector.mma %f412, %f415, %f411 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f417 = vector.fragment<lhs> %f355 shape [%k2, %k2] : vector<16xf16>
-        %f418 = vector.fragment<rhs> %f356 shape [%k2, %k2] : vector<16xf16>
+        %f164 = vector.fragment<lhs> %f149 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f165 = vector.fragment<rhs> %f150 shape [%k2, %k2] : vector<16xf16>
+        %f166 = vector.mma %f164, %f165, %f72 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f167 = vector.fragment<rhs> %f151 shape [%k2, %k2] : vector<16xf16>
+        %f168 = vector.mma %f164, %f167, %f72 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f169 = vector.load %m130[%k28] : view<576xf16> -> vector<16xf16>
+        %f170 = vector.load %m62[%i3, %i133, %k28] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f171 = vector.load %m62[%i3, %i136, %k28] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f172 = vector.fragment<lhs> %f152 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f173 = vector.fragment<rhs> %f153 shape [%k2, %k2] : vector<16xf16>
+        %f174 = vector.mma %f172, %f173, %f166 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f175 = vector.fragment<rhs> %f154 shape [%k2, %k2] : vector<16xf16>
+        %f176 = vector.mma %f172, %f175, %f168 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f177 = vector.load %m130[%k29] : view<576xf16> -> vector<16xf16>
+        %f178 = vector.load %m62[%i3, %i133, %k29] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f179 = vector.load %m62[%i3, %i136, %k29] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f180 = vector.fragment<lhs> %f155 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f181 = vector.fragment<rhs> %f156 shape [%k2, %k2] : vector<16xf16>
+        %f182 = vector.mma %f180, %f181, %f174 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f183 = vector.fragment<rhs> %f157 shape [%k2, %k2] : vector<16xf16>
+        %f184 = vector.mma %f180, %f183, %f176 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f185 = vector.load %m130[%k30] : view<576xf16> -> vector<16xf16>
+        %f186 = vector.load %m62[%i3, %i133, %k30] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f187 = vector.load %m62[%i3, %i136, %k30] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f188 = vector.fragment<lhs> %f158 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f189 = vector.fragment<rhs> %f159 shape [%k2, %k2] : vector<16xf16>
+        %f190 = vector.mma %f188, %f189, %f182 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f191 = vector.fragment<rhs> %f160 shape [%k2, %k2] : vector<16xf16>
+        %f192 = vector.mma %f188, %f191, %f184 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f193 = vector.load %m130[%k31] : view<576xf16> -> vector<16xf16>
+        %f194 = vector.load %m62[%i3, %i133, %k31] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f195 = vector.load %m62[%i3, %i136, %k31] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f196 = vector.fragment<lhs> %f161 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f197 = vector.fragment<rhs> %f162 shape [%k2, %k2] : vector<16xf16>
+        %f198 = vector.mma %f196, %f197, %f190 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f199 = vector.fragment<rhs> %f163 shape [%k2, %k2] : vector<16xf16>
+        %f200 = vector.mma %f196, %f199, %f192 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f201 = vector.load %m130[%k32] : view<576xf16> -> vector<16xf16>
+        %f202 = vector.load %m62[%i3, %i133, %k32] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f203 = vector.load %m62[%i3, %i136, %k32] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f204 = vector.fragment<lhs> %f169 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f205 = vector.fragment<rhs> %f170 shape [%k2, %k2] : vector<16xf16>
+        %f206 = vector.mma %f204, %f205, %f198 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f207 = vector.fragment<rhs> %f171 shape [%k2, %k2] : vector<16xf16>
+        %f208 = vector.mma %f204, %f207, %f200 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f209 = vector.load %m130[%k33] : view<576xf16> -> vector<16xf16>
+        %f210 = vector.load %m62[%i3, %i133, %k33] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f211 = vector.load %m62[%i3, %i136, %k33] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f212 = vector.fragment<lhs> %f177 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f213 = vector.fragment<rhs> %f178 shape [%k2, %k2] : vector<16xf16>
+        %f214 = vector.mma %f212, %f213, %f206 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f215 = vector.fragment<rhs> %f179 shape [%k2, %k2] : vector<16xf16>
+        %f216 = vector.mma %f212, %f215, %f208 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f217 = vector.load %m130[%k34] : view<576xf16> -> vector<16xf16>
+        %f218 = vector.load %m62[%i3, %i133, %k34] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f219 = vector.load %m62[%i3, %i136, %k34] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f220 = vector.fragment<lhs> %f185 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f221 = vector.fragment<rhs> %f186 shape [%k2, %k2] : vector<16xf16>
+        %f222 = vector.mma %f220, %f221, %f214 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f223 = vector.fragment<rhs> %f187 shape [%k2, %k2] : vector<16xf16>
+        %f224 = vector.mma %f220, %f223, %f216 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f225 = vector.load %m130[%k35] : view<576xf16> -> vector<16xf16>
+        %f226 = vector.load %m62[%i3, %i133, %k35] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f227 = vector.load %m62[%i3, %i136, %k35] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f228 = vector.fragment<lhs> %f193 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f229 = vector.fragment<rhs> %f194 shape [%k2, %k2] : vector<16xf16>
+        %f230 = vector.mma %f228, %f229, %f222 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f231 = vector.fragment<rhs> %f195 shape [%k2, %k2] : vector<16xf16>
+        %f232 = vector.mma %f228, %f231, %f224 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f233 = vector.load %m130[%k36] : view<576xf16> -> vector<16xf16>
+        %f234 = vector.load %m62[%i3, %i133, %k36] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f235 = vector.load %m62[%i3, %i136, %k36] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f236 = vector.fragment<lhs> %f201 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f237 = vector.fragment<rhs> %f202 shape [%k2, %k2] : vector<16xf16>
+        %f238 = vector.mma %f236, %f237, %f230 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f239 = vector.fragment<rhs> %f203 shape [%k2, %k2] : vector<16xf16>
+        %f240 = vector.mma %f236, %f239, %f232 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f241 = vector.load %m130[%k37] : view<576xf16> -> vector<16xf16>
+        %f242 = vector.load %m62[%i3, %i133, %k37] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f243 = vector.load %m62[%i3, %i136, %k37] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f244 = vector.fragment<lhs> %f209 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f245 = vector.fragment<rhs> %f210 shape [%k2, %k2] : vector<16xf16>
+        %f246 = vector.mma %f244, %f245, %f238 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f247 = vector.fragment<rhs> %f211 shape [%k2, %k2] : vector<16xf16>
+        %f248 = vector.mma %f244, %f247, %f240 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f249 = vector.load %m130[%k38] : view<576xf16> -> vector<16xf16>
+        %f250 = vector.load %m62[%i3, %i133, %k38] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f251 = vector.load %m62[%i3, %i136, %k38] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f252 = vector.fragment<lhs> %f217 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f253 = vector.fragment<rhs> %f218 shape [%k2, %k2] : vector<16xf16>
+        %f254 = vector.mma %f252, %f253, %f246 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f255 = vector.fragment<rhs> %f219 shape [%k2, %k2] : vector<16xf16>
+        %f256 = vector.mma %f252, %f255, %f248 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f257 = vector.load %m130[%k39] : view<576xf16> -> vector<16xf16>
+        %f258 = vector.load %m62[%i3, %i133, %k39] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f259 = vector.load %m62[%i3, %i136, %k39] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f260 = vector.fragment<lhs> %f225 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f261 = vector.fragment<rhs> %f226 shape [%k2, %k2] : vector<16xf16>
+        %f262 = vector.mma %f260, %f261, %f254 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f263 = vector.fragment<rhs> %f227 shape [%k2, %k2] : vector<16xf16>
+        %f264 = vector.mma %f260, %f263, %f256 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f265 = vector.load %m130[%k40] : view<576xf16> -> vector<16xf16>
+        %f266 = vector.load %m62[%i3, %i133, %k40] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f267 = vector.load %m62[%i3, %i136, %k40] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f268 = vector.fragment<lhs> %f233 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f269 = vector.fragment<rhs> %f234 shape [%k2, %k2] : vector<16xf16>
+        %f270 = vector.mma %f268, %f269, %f262 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f271 = vector.fragment<rhs> %f235 shape [%k2, %k2] : vector<16xf16>
+        %f272 = vector.mma %f268, %f271, %f264 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f273 = vector.load %m130[%k41] : view<576xf16> -> vector<16xf16>
+        %f274 = vector.load %m62[%i3, %i133, %k41] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f275 = vector.load %m62[%i3, %i136, %k41] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f276 = vector.fragment<lhs> %f241 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f277 = vector.fragment<rhs> %f242 shape [%k2, %k2] : vector<16xf16>
+        %f278 = vector.mma %f276, %f277, %f270 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f279 = vector.fragment<rhs> %f243 shape [%k2, %k2] : vector<16xf16>
+        %f280 = vector.mma %f276, %f279, %f272 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f281 = vector.load %m130[%k42] : view<576xf16> -> vector<16xf16>
+        %f282 = vector.load %m62[%i3, %i133, %k42] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f283 = vector.load %m62[%i3, %i136, %k42] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f284 = vector.fragment<lhs> %f249 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f285 = vector.fragment<rhs> %f250 shape [%k2, %k2] : vector<16xf16>
+        %f286 = vector.mma %f284, %f285, %f278 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f287 = vector.fragment<rhs> %f251 shape [%k2, %k2] : vector<16xf16>
+        %f288 = vector.mma %f284, %f287, %f280 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f289 = vector.load %m130[%k43] : view<576xf16> -> vector<16xf16>
+        %f290 = vector.load %m62[%i3, %i133, %k43] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f291 = vector.load %m62[%i3, %i136, %k43] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f292 = vector.fragment<lhs> %f257 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f293 = vector.fragment<rhs> %f258 shape [%k2, %k2] : vector<16xf16>
+        %f294 = vector.mma %f292, %f293, %f286 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f295 = vector.fragment<rhs> %f259 shape [%k2, %k2] : vector<16xf16>
+        %f296 = vector.mma %f292, %f295, %f288 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f297 = vector.load %m130[%k44] : view<576xf16> -> vector<16xf16>
+        %f298 = vector.load %m62[%i3, %i133, %k44] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f299 = vector.load %m62[%i3, %i136, %k44] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f300 = vector.fragment<lhs> %f265 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f301 = vector.fragment<rhs> %f266 shape [%k2, %k2] : vector<16xf16>
+        %f302 = vector.mma %f300, %f301, %f294 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f303 = vector.fragment<rhs> %f267 shape [%k2, %k2] : vector<16xf16>
+        %f304 = vector.mma %f300, %f303, %f296 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f305 = vector.load %m130[%k45] : view<576xf16> -> vector<16xf16>
+        %f306 = vector.load %m62[%i3, %i133, %k45] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f307 = vector.load %m62[%i3, %i136, %k45] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f308 = vector.fragment<lhs> %f273 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f309 = vector.fragment<rhs> %f274 shape [%k2, %k2] : vector<16xf16>
+        %f310 = vector.mma %f308, %f309, %f302 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f311 = vector.fragment<rhs> %f275 shape [%k2, %k2] : vector<16xf16>
+        %f312 = vector.mma %f308, %f311, %f304 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f313 = vector.load %m130[%k46] : view<576xf16> -> vector<16xf16>
+        %f314 = vector.load %m62[%i3, %i133, %k46] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f315 = vector.load %m62[%i3, %i136, %k46] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f316 = vector.fragment<lhs> %f281 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f317 = vector.fragment<rhs> %f282 shape [%k2, %k2] : vector<16xf16>
+        %f318 = vector.mma %f316, %f317, %f310 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f319 = vector.fragment<rhs> %f283 shape [%k2, %k2] : vector<16xf16>
+        %f320 = vector.mma %f316, %f319, %f312 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f321 = vector.load %m130[%k47] : view<576xf16> -> vector<16xf16>
+        %f322 = vector.load %m62[%i3, %i133, %k47] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f323 = vector.load %m62[%i3, %i136, %k47] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f324 = vector.fragment<lhs> %f289 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f325 = vector.fragment<rhs> %f290 shape [%k2, %k2] : vector<16xf16>
+        %f326 = vector.mma %f324, %f325, %f318 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f327 = vector.fragment<rhs> %f291 shape [%k2, %k2] : vector<16xf16>
+        %f328 = vector.mma %f324, %f327, %f320 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f329 = vector.load %m130[%k48] : view<576xf16> -> vector<16xf16>
+        %f330 = vector.load %m62[%i3, %i133, %k48] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f331 = vector.load %m62[%i3, %i136, %k48] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f332 = vector.fragment<lhs> %f297 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f333 = vector.fragment<rhs> %f298 shape [%k2, %k2] : vector<16xf16>
+        %f334 = vector.mma %f332, %f333, %f326 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f335 = vector.fragment<rhs> %f299 shape [%k2, %k2] : vector<16xf16>
+        %f336 = vector.mma %f332, %f335, %f328 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f337 = vector.load %m130[%k49] : view<576xf16> -> vector<16xf16>
+        %f338 = vector.load %m62[%i3, %i133, %k49] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f339 = vector.load %m62[%i3, %i136, %k49] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f340 = vector.fragment<lhs> %f305 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f341 = vector.fragment<rhs> %f306 shape [%k2, %k2] : vector<16xf16>
+        %f342 = vector.mma %f340, %f341, %f334 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f343 = vector.fragment<rhs> %f307 shape [%k2, %k2] : vector<16xf16>
+        %f344 = vector.mma %f340, %f343, %f336 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f345 = vector.load %m130[%k50] : view<576xf16> -> vector<16xf16>
+        %f346 = vector.load %m62[%i3, %i133, %k50] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f347 = vector.load %m62[%i3, %i136, %k50] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f348 = vector.fragment<lhs> %f313 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f349 = vector.fragment<rhs> %f314 shape [%k2, %k2] : vector<16xf16>
+        %f350 = vector.mma %f348, %f349, %f342 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f351 = vector.fragment<rhs> %f315 shape [%k2, %k2] : vector<16xf16>
+        %f352 = vector.mma %f348, %f351, %f344 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f353 = vector.load %m130[%k51] : view<576xf16> -> vector<16xf16>
+        %f354 = vector.load %m62[%i3, %i133, %k51] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f355 = vector.load %m62[%i3, %i136, %k51] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f356 = vector.fragment<lhs> %f321 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f357 = vector.fragment<rhs> %f322 shape [%k2, %k2] : vector<16xf16>
+        %f358 = vector.mma %f356, %f357, %f350 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f359 = vector.fragment<rhs> %f323 shape [%k2, %k2] : vector<16xf16>
+        %f360 = vector.mma %f356, %f359, %f352 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f361 = vector.load %m130[%k52] : view<576xf16> -> vector<16xf16>
+        %f362 = vector.load %m62[%i3, %i133, %k52] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f363 = vector.load %m62[%i3, %i136, %k52] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f364 = vector.fragment<lhs> %f329 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f365 = vector.fragment<rhs> %f330 shape [%k2, %k2] : vector<16xf16>
+        %f366 = vector.mma %f364, %f365, %f358 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f367 = vector.fragment<rhs> %f331 shape [%k2, %k2] : vector<16xf16>
+        %f368 = vector.mma %f364, %f367, %f360 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f369 = vector.load %m130[%k53] : view<576xf16> -> vector<16xf16>
+        %f370 = vector.load %m62[%i3, %i133, %k53] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f371 = vector.load %m62[%i3, %i136, %k53] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f372 = vector.fragment<lhs> %f337 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f373 = vector.fragment<rhs> %f338 shape [%k2, %k2] : vector<16xf16>
+        %f374 = vector.mma %f372, %f373, %f366 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f375 = vector.fragment<rhs> %f339 shape [%k2, %k2] : vector<16xf16>
+        %f376 = vector.mma %f372, %f375, %f368 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f377 = vector.load %m130[%k54] : view<576xf16> -> vector<16xf16>
+        %f378 = vector.load %m62[%i3, %i133, %k54] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f379 = vector.load %m62[%i3, %i136, %k54] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f380 = vector.fragment<lhs> %f345 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f381 = vector.fragment<rhs> %f346 shape [%k2, %k2] : vector<16xf16>
+        %f382 = vector.mma %f380, %f381, %f374 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f383 = vector.fragment<rhs> %f347 shape [%k2, %k2] : vector<16xf16>
+        %f384 = vector.mma %f380, %f383, %f376 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f385 = vector.load %m130[%k55] : view<576xf16> -> vector<16xf16>
+        %f386 = vector.load %m62[%i3, %i133, %k55] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f387 = vector.load %m62[%i3, %i136, %k55] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f388 = vector.fragment<lhs> %f353 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f389 = vector.fragment<rhs> %f354 shape [%k2, %k2] : vector<16xf16>
+        %f390 = vector.mma %f388, %f389, %f382 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f391 = vector.fragment<rhs> %f355 shape [%k2, %k2] : vector<16xf16>
+        %f392 = vector.mma %f388, %f391, %f384 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f393 = vector.load %m130[%k56] : view<576xf16> -> vector<16xf16>
+        %f394 = vector.load %m62[%i3, %i133, %k56] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f395 = vector.load %m62[%i3, %i136, %k56] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f396 = vector.fragment<lhs> %f361 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f397 = vector.fragment<rhs> %f362 shape [%k2, %k2] : vector<16xf16>
+        %f398 = vector.mma %f396, %f397, %f390 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f399 = vector.fragment<rhs> %f363 shape [%k2, %k2] : vector<16xf16>
+        %f400 = vector.mma %f396, %f399, %f392 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f401 = vector.load %m130[%k57] : view<576xf16> -> vector<16xf16>
+        %f402 = vector.load %m62[%i3, %i133, %k57] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f403 = vector.load %m62[%i3, %i136, %k57] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f404 = vector.fragment<lhs> %f369 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f405 = vector.fragment<rhs> %f370 shape [%k2, %k2] : vector<16xf16>
+        %f406 = vector.mma %f404, %f405, %f398 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f407 = vector.fragment<rhs> %f371 shape [%k2, %k2] : vector<16xf16>
+        %f408 = vector.mma %f404, %f407, %f400 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f409 = vector.load %m130[%k58] : view<576xf16> -> vector<16xf16>
+        %f410 = vector.load %m62[%i3, %i133, %k58] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f411 = vector.load %m62[%i3, %i136, %k58] : view<[%tokens]x64x576xf16> -> vector<16xf16>
+        %f412 = vector.fragment<lhs> %f377 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f413 = vector.fragment<rhs> %f378 shape [%k2, %k2] : vector<16xf16>
+        %f414 = vector.mma %f412, %f413, %f406 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f415 = vector.fragment<rhs> %f379 shape [%k2, %k2] : vector<16xf16>
+        %f416 = vector.mma %f412, %f415, %f408 : vector<16xf16>, vector<16xf16>, vector<8xf32>
+        %f417 = vector.fragment<lhs> %f385 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f418 = vector.fragment<rhs> %f386 shape [%k2, %k2] : vector<16xf16>
         %f419 = vector.mma %f417, %f418, %f414 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f420 = vector.fragment<rhs> %f357 shape [%k2, %k2] : vector<16xf16>
+        %f420 = vector.fragment<rhs> %f387 shape [%k2, %k2] : vector<16xf16>
         %f421 = vector.mma %f417, %f420, %f416 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f422 = vector.fragment<lhs> %f363 shape [%k2, %k2] : vector<16xf16>
-        %f423 = vector.fragment<rhs> %f364 shape [%k2, %k2] : vector<16xf16>
+        %f422 = vector.fragment<lhs> %f393 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f423 = vector.fragment<rhs> %f394 shape [%k2, %k2] : vector<16xf16>
         %f424 = vector.mma %f422, %f423, %f419 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f425 = vector.fragment<rhs> %f365 shape [%k2, %k2] : vector<16xf16>
+        %f425 = vector.fragment<rhs> %f395 shape [%k2, %k2] : vector<16xf16>
         %f426 = vector.mma %f422, %f425, %f421 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f427 = vector.fragment<lhs> %f371 shape [%k2, %k2] : vector<16xf16>
-        %f428 = vector.fragment<rhs> %f372 shape [%k2, %k2] : vector<16xf16>
+        %f427 = vector.fragment<lhs> %f401 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f428 = vector.fragment<rhs> %f402 shape [%k2, %k2] : vector<16xf16>
         %f429 = vector.mma %f427, %f428, %f424 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f430 = vector.fragment<rhs> %f373 shape [%k2, %k2] : vector<16xf16>
+        %f430 = vector.fragment<rhs> %f403 shape [%k2, %k2] : vector<16xf16>
         %f431 = vector.mma %f427, %f430, %f426 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f432 = vector.fragment<lhs> %f379 shape [%k2, %k2] : vector<16xf16>
-        %f433 = vector.fragment<rhs> %f380 shape [%k2, %k2] : vector<16xf16>
+        %f432 = vector.fragment<lhs> %f409 shape [%k2, %k2] : vector<16xf16>
+        scf.schedule.fence
+        %f433 = vector.fragment<rhs> %f410 shape [%k2, %k2] : vector<16xf16>
         %f434 = vector.mma %f432, %f433, %f429 : vector<16xf16>, vector<16xf16>, vector<8xf32>
-        %f435 = vector.fragment<rhs> %f381 shape [%k2, %k2] : vector<16xf16>
+        %f435 = vector.fragment<rhs> %f411 shape [%k2, %k2] : vector<16xf16>
         %f436 = vector.mma %f432, %f435, %f431 : vector<16xf16>, vector<16xf16>, vector<8xf32>
         scf.yield %f434, %f436 : vector<8xf32>, vector<8xf32>
       } else {
@@ -772,18 +808,22 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f686 = vector.fragment<rhs> %f685 shape [%k2, %k2] : vector<16xf16>
       %f687 = vector.load %m500[0, 0] : view<64x16xf16> -> vector<16xf16>
       %f688 = vector.fragment<lhs> %f541 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f689 = vector.mma %f688, %f681, %f585 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f690 = vector.mma %f688, %f686, %f649 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f691 = vector.load %m500[16, 0] : view<64x16xf16> -> vector<16xf16>
       %f692 = vector.fragment<lhs> %f542 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f693 = vector.mma %f692, %f681, %f586 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f694 = vector.mma %f692, %f686, %f650 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f695 = vector.load %m500[32, 0] : view<64x16xf16> -> vector<16xf16>
       %f696 = vector.fragment<lhs> %f543 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f697 = vector.mma %f696, %f681, %f587 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f698 = vector.mma %f696, %f686, %f651 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f699 = vector.load %m500[48, 0] : view<64x16xf16> -> vector<16xf16>
       %f700 = vector.fragment<lhs> %f544 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f701 = vector.mma %f700, %f681, %f588 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f702 = vector.mma %f700, %f686, %f652 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f703 = vector.load %m84[%i121, 1, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -798,18 +838,22 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f712 = vector.fragment<rhs> %f711 shape [%k2, %k2] : vector<16xf16>
       %f713 = vector.load %m508[0, 0] : view<64x16xf16> -> vector<16xf16>
       %f714 = vector.fragment<lhs> %f545 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f715 = vector.mma %f714, %f707, %f689 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f716 = vector.mma %f714, %f712, %f690 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f717 = vector.load %m508[16, 0] : view<64x16xf16> -> vector<16xf16>
       %f718 = vector.fragment<lhs> %f546 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f719 = vector.mma %f718, %f707, %f693 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f720 = vector.mma %f718, %f712, %f694 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f721 = vector.load %m508[32, 0] : view<64x16xf16> -> vector<16xf16>
       %f722 = vector.fragment<lhs> %f547 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f723 = vector.mma %f722, %f707, %f697 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f724 = vector.mma %f722, %f712, %f698 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f725 = vector.load %m508[48, 0] : view<64x16xf16> -> vector<16xf16>
       %f726 = vector.fragment<lhs> %f548 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f727 = vector.mma %f726, %f707, %f701 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f728 = vector.mma %f726, %f712, %f702 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f729 = vector.load %m84[%i121, 2, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -824,18 +868,22 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f738 = vector.fragment<rhs> %f737 shape [%k2, %k2] : vector<16xf16>
       %f739 = vector.load %m516[0, 0] : view<64x16xf16> -> vector<16xf16>
       %f740 = vector.fragment<lhs> %f687 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f741 = vector.mma %f740, %f733, %f715 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f742 = vector.mma %f740, %f738, %f716 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f743 = vector.load %m516[16, 0] : view<64x16xf16> -> vector<16xf16>
       %f744 = vector.fragment<lhs> %f691 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f745 = vector.mma %f744, %f733, %f719 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f746 = vector.mma %f744, %f738, %f720 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f747 = vector.load %m516[32, 0] : view<64x16xf16> -> vector<16xf16>
       %f748 = vector.fragment<lhs> %f695 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f749 = vector.mma %f748, %f733, %f723 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f750 = vector.mma %f748, %f738, %f724 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f751 = vector.load %m516[48, 0] : view<64x16xf16> -> vector<16xf16>
       %f752 = vector.fragment<lhs> %f699 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f753 = vector.mma %f752, %f733, %f727 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f754 = vector.mma %f752, %f738, %f728 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f755 = vector.load %m84[%i121, 3, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -850,18 +898,22 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f764 = vector.fragment<rhs> %f763 shape [%k2, %k2] : vector<16xf16>
       %f765 = vector.load %m524[0, 0] : view<64x16xf16> -> vector<16xf16>
       %f766 = vector.fragment<lhs> %f713 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f767 = vector.mma %f766, %f759, %f741 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f768 = vector.mma %f766, %f764, %f742 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f769 = vector.load %m524[16, 0] : view<64x16xf16> -> vector<16xf16>
       %f770 = vector.fragment<lhs> %f717 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f771 = vector.mma %f770, %f759, %f745 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f772 = vector.mma %f770, %f764, %f746 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f773 = vector.load %m524[32, 0] : view<64x16xf16> -> vector<16xf16>
       %f774 = vector.fragment<lhs> %f721 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f775 = vector.mma %f774, %f759, %f749 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f776 = vector.mma %f774, %f764, %f750 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f777 = vector.load %m524[48, 0] : view<64x16xf16> -> vector<16xf16>
       %f778 = vector.fragment<lhs> %f725 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f779 = vector.mma %f778, %f759, %f753 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f780 = vector.mma %f778, %f764, %f754 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f781 = vector.load %m84[%i121, 4, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -876,18 +928,22 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f790 = vector.fragment<rhs> %f789 shape [%k2, %k2] : vector<16xf16>
       %f791 = vector.load %m532[0, 0] : view<64x16xf16> -> vector<16xf16>
       %f792 = vector.fragment<lhs> %f739 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f793 = vector.mma %f792, %f785, %f767 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f794 = vector.mma %f792, %f790, %f768 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f795 = vector.load %m532[16, 0] : view<64x16xf16> -> vector<16xf16>
       %f796 = vector.fragment<lhs> %f743 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f797 = vector.mma %f796, %f785, %f771 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f798 = vector.mma %f796, %f790, %f772 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f799 = vector.load %m532[32, 0] : view<64x16xf16> -> vector<16xf16>
       %f800 = vector.fragment<lhs> %f747 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f801 = vector.mma %f800, %f785, %f775 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f802 = vector.mma %f800, %f790, %f776 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f803 = vector.load %m532[48, 0] : view<64x16xf16> -> vector<16xf16>
       %f804 = vector.fragment<lhs> %f751 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f805 = vector.mma %f804, %f785, %f779 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f806 = vector.mma %f804, %f790, %f780 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f807 = vector.load %m84[%i121, 5, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -902,18 +958,22 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f816 = vector.fragment<rhs> %f815 shape [%k2, %k2] : vector<16xf16>
       %f817 = vector.load %m540[0, 0] : view<64x16xf16> -> vector<16xf16>
       %f818 = vector.fragment<lhs> %f765 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f819 = vector.mma %f818, %f811, %f793 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f820 = vector.mma %f818, %f816, %f794 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f821 = vector.load %m540[16, 0] : view<64x16xf16> -> vector<16xf16>
       %f822 = vector.fragment<lhs> %f769 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f823 = vector.mma %f822, %f811, %f797 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f824 = vector.mma %f822, %f816, %f798 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f825 = vector.load %m540[32, 0] : view<64x16xf16> -> vector<16xf16>
       %f826 = vector.fragment<lhs> %f773 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f827 = vector.mma %f826, %f811, %f801 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f828 = vector.mma %f826, %f816, %f802 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f829 = vector.load %m540[48, 0] : view<64x16xf16> -> vector<16xf16>
       %f830 = vector.fragment<lhs> %f777 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f831 = vector.mma %f830, %f811, %f805 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f832 = vector.mma %f830, %f816, %f806 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f833 = vector.load %m84[%i121, 6, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -927,15 +987,19 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f841 = vector.mulf %f838, %f840 : vector<16xf16>
       %f842 = vector.fragment<rhs> %f841 shape [%k2, %k2] : vector<16xf16>
       %f843 = vector.fragment<lhs> %f791 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f844 = vector.mma %f843, %f837, %f819 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f845 = vector.mma %f843, %f842, %f820 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f846 = vector.fragment<lhs> %f795 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f847 = vector.mma %f846, %f837, %f823 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f848 = vector.mma %f846, %f842, %f824 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f849 = vector.fragment<lhs> %f799 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f850 = vector.mma %f849, %f837, %f827 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f851 = vector.mma %f849, %f842, %f828 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f852 = vector.fragment<lhs> %f803 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f853 = vector.mma %f852, %f837, %f831 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f854 = vector.mma %f852, %f842, %f832 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f855 = vector.load %m84[%i121, 7, 0, %i59, 0] : view<2x8x2x16x16xf16> -> vector<16xf16>
@@ -949,15 +1013,19 @@ kernel.def export("g_hy_attn_h64_w512_d") @g_hy_attn_h64_w512_d(%tokens: index) 
       %f863 = vector.mulf %f860, %f862 : vector<16xf16>
       %f864 = vector.fragment<rhs> %f863 shape [%k2, %k2] : vector<16xf16>
       %f865 = vector.fragment<lhs> %f817 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f866 = vector.mma %f865, %f859, %f844 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f867 = vector.mma %f865, %f864, %f845 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f868 = vector.fragment<lhs> %f821 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f869 = vector.mma %f868, %f859, %f847 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f870 = vector.mma %f868, %f864, %f848 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f871 = vector.fragment<lhs> %f825 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f872 = vector.mma %f871, %f859, %f850 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f873 = vector.mma %f871, %f864, %f851 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f874 = vector.fragment<lhs> %f829 shape [%k2, %k2] : vector<16xf16>
+      scf.schedule.fence
       %f875 = vector.mma %f874, %f859, %f853 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       %f876 = vector.mma %f874, %f864, %f854 : vector<16xf16>, vector<16xf16>, vector<8xf32>
       scf.yield %f580, %f644, %f612, %f676, %f866, %f869, %f872, %f875, %f867, %f870, %f873, %f876 : f32, f32, f32, f32, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>, vector<8xf32>
