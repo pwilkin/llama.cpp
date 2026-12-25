@@ -263,13 +263,13 @@ run_roofline() {
     "$venv/bin/python" "$here/roofline/bench.py" "$CARD/program/llm.loom" "$venv/bin" "$WORK/roofline" "$OUT/roofline.json" 2>&1 | tee "$OUT/roofline.txt"
 }
 
-# the window attention kernels of the card, or of the first variant that has them, against NumPy
+# the fused attention kernel (ktest/fuse/*.loom) against NumPy, and its speed next to the card's window attention kernels
 run_kernel_test() {
     "$venv/bin/pip" install -q numpy
     local program
     program=$(grep -l '@g_hy_win_copy(' "$CARD/program/llm.loom" "$CARD"/variants/*/program/llm.loom 2>/dev/null | head -1)
     [ -n "$program" ] || fail "no program with g_hy_win_copy in $CARD"
-    "$venv/bin/python" "$here/ktest/window.py" "$program" "$venv/bin" "$WORK/ktest" 2>&1 | tee "$OUT/kernel-test.txt"
+    "$venv/bin/python" "$here/ktest/fuse.py" "$here/ktest/fuse" "$program" "$venv/bin" "$WORK/ktest" 2>&1 | tee "$OUT/kernel-test.txt"
 }
 
 install_sdk
