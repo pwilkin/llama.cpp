@@ -22,7 +22,9 @@ PROMPTS = {
 
 # other text, close to two full 4096-token chunks: after "document" it finds a warm server but nothing in the prefix cache or on disk pages it has read
 LONG = " ".join(f"On day {i} the ferry carried {i * 37 % 911} passengers and {i * 53 % 89} cars to pier {i % 17}." for i in range(1, 428))
-PROMPTS_MORE = {"log": f"{LONG}\n\nHow many passengers did the ferry carry on day 300? Give the number."}
+# 8192 tokens and about 20 more with a question and the chat template: the prompt ends in a chunk of 16 or 32 tokens
+TAIL = " ".join(f"Tank {i} was filled with {i * 41 % 883} litres on shift {i * 13 % 29}." for i in range(1, 585))
+PROMPTS_MORE = {"sum": "What is 17 + 25?", "log": f"{LONG}\n\nHow many passengers did the ferry carry on day 300? Give the number."}
 
 # longer replies without reasoning, for speed (--bench)
 BENCH = {
@@ -50,6 +52,9 @@ def recall_jobs(n):
         yield "day", f"{LONG}\n\nHow many cars did the ferry carry on day {i}? {end}", cars(i)
         yield "day_sum", f"{LONG}\n\nHow many passengers did the ferry carry on days {i} and {j} together? {end}", people(i) + people(j)
         yield "day_of", f"{LONG}\n\nOn which day did the ferry carry {people(i)} passengers? {end}", i
+    for _ in range(n):
+        i = rng.randrange(100, 585)
+        yield "tank", f"{TAIL}\n\nHow many litres went into tank {i}? {end}", i * 41 % 883
 
 
 def request(url, model, prompt, max_tokens, **extra):
@@ -150,6 +155,8 @@ def run(args):
         print("recall:", {kind: f"{sum(h[2] for h in rows)}/{len(rows)}" for kind, rows in hits.items()}, flush=True)
     if "paris" not in result["requests"].get("capital", {"text": "paris"})["text"].lower():
         errors.append("capital: the reply does not contain Paris")
+    if "42" not in result["requests"].get("sum", {"text": "42"})["text"]:
+        errors.append("sum: the reply does not contain 42")
 
     result["errors"] = errors
     Path(args.output).write_text(json.dumps(result, indent=1, ensure_ascii=False))

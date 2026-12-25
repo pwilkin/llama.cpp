@@ -3138,7 +3138,7 @@ func.def @plain_epoch(%control_state: buffer, %shape: i32, %proposes: i32, %veri
   %ple_stage = view.load %ple_stages[%shape_index] : view<128xi32> -> i32
   %ple_requests = func.call @ple_request_storage(%ple_ordinal) : (i32) -> (ref<@HalBuffer>)
   %ple_req = ref.borrow %ple_requests : ref<@HalBuffer> -> ptr<@HalBuffer>
-  %ple_work = func.call @execute_5(%ple_stage, %ple_req, %metadata, %origins, %state, %tokens) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %ple_work = func.call @execute_6(%ple_stage, %ple_req, %metadata, %origins, %state, %tokens, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
   %ple_produced = func.call @ple_fence(%ple_work) : (i64) -> (ref<@HalFence>)
   %ple_wait = ref.borrow %ple_produced : ref<@HalFence> -> ptr<@HalFence>
   %ple_key = buffer.constant utf8("per_layer_token_embd.weight") : buffer
@@ -3155,7 +3155,7 @@ func.def @plain_epoch(%control_state: buffer, %shape: i32, %proposes: i32, %veri
   view.store %residual, %ple_buffers[0] : ptr<@HalBuffer>, view<1xptr<@HalBuffer>>
   %ple_c0 = scalar.constant 0 : i64
   %ple_rest = scalar.constant -1 : i64
-  %ple_staged_at = scalar.constant 50331648 : i64
+  %ple_staged_at = scalar.constant 100663296 : i64
   view.store %ple_staged_at, %ple_buffer_windows[0] : i64, view<2xi64>
   view.store %ple_rest, %ple_buffer_windows[1] : i64, view<2xi64>
   %ple_layout_at = index.constant 88 : offset
@@ -3174,12 +3174,12 @@ func.def @plain_epoch(%control_state: buffer, %shape: i32, %proposes: i32, %veri
   %sp_zero = scalar.constant 0 : i32
   %sp_on = scalar.cmpi sge, %sp1, %sp_zero : i32
   scf.if %sp_on {
-    %sp_len1 = scalar.constant 4194304 : i64
+    %sp_len1 = scalar.constant 8388608 : i64
     %sp_cnt1 = scalar.constant 8 : i64
     %sp_ready1 = func.call @ple_read_indirect(%ple_files, %ple_file_windows, %ple_buffers, %ple_buffer_windows, %ple_wait, %ple_req, %ple_hdr, %sp_len1, %ple_req, %sp_cnt1) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
     %sp_ptr1 = ref.borrow %sp_ready1 : ref<@HalFence> -> ptr<@HalFence>
-    %sp_rec2 = scalar.constant 4194368 : i64
-    %sp_len2 = scalar.constant 12582912 : i64
+    %sp_rec2 = scalar.constant 8388672 : i64
+    %sp_len2 = scalar.constant 25165824 : i64
     %sp_cnt2 = scalar.constant 16 : i64
     %sp_ready2 = func.call @ple_read_indirect(%ple_files, %ple_file_windows, %ple_buffers, %ple_buffer_windows, %sp_ptr1, %ple_req, %sp_rec2, %sp_len2, %ple_req, %sp_cnt2) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
     %sp_ptr2 = ref.borrow %sp_ready2 : ref<@HalFence> -> ptr<@HalFence>
@@ -4577,7 +4577,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   %ple_stage = view.load %ple_stages[%eff_index] : view<128xi32> -> i32
   %ple_requests = func.call @ple_request_storage(%ple_ordinal) : (i32) -> (ref<@HalBuffer>)
   %ple_req = ref.borrow %ple_requests : ref<@HalBuffer> -> ptr<@HalBuffer>
-  %ple_work = func.call @execute_5(%ple_stage, %ple_req, %metadata, %origins, %state, %tokens) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
+  %ple_work = func.call @execute_6(%ple_stage, %ple_req, %metadata, %origins, %state, %tokens, %residual) : (i32, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>, ptr<@HalBuffer>) -> (i64)
   %ple_produced = func.call @ple_fence(%ple_work) : (i64) -> (ref<@HalFence>)
   %ple_wait = ref.borrow %ple_produced : ref<@HalFence> -> ptr<@HalFence>
   %ple_key = buffer.constant utf8("per_layer_token_embd.weight") : buffer
@@ -4594,7 +4594,7 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   view.store %residual, %ple_buffers[0] : ptr<@HalBuffer>, view<1xptr<@HalBuffer>>
   %ple_c0 = scalar.constant 0 : i64
   %ple_rest = scalar.constant -1 : i64
-  %ple_staged_at = scalar.constant 50331648 : i64
+  %ple_staged_at = scalar.constant 100663296 : i64
   view.store %ple_staged_at, %ple_buffer_windows[0] : i64, view<2xi64>
   view.store %ple_rest, %ple_buffer_windows[1] : i64, view<2xi64>
   %ple_layout_at = index.constant 88 : offset
@@ -4614,12 +4614,12 @@ func.def public @epoch(%control_state: buffer, %shape: i32, %proposes: i32, %ver
   %sp_on = scalar.cmpi sge, %sp1, %sp_zero : i32
   %sp_run = scalar.cmpi eq, %verifies, %sp_zero : i32
   scf.if %sp_on {
-    %sp_len1 = scalar.constant 4194304 : i64
+    %sp_len1 = scalar.constant 8388608 : i64
     %sp_cnt1 = scalar.constant 8 : i64
     %sp_ready1 = func.call @ple_read_indirect(%ple_files, %ple_file_windows, %ple_buffers, %ple_buffer_windows, %ple_wait, %ple_req, %ple_hdr, %sp_len1, %ple_req, %sp_cnt1) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
     %sp_ptr1 = ref.borrow %sp_ready1 : ref<@HalFence> -> ptr<@HalFence>
-    %sp_rec2 = scalar.constant 4194368 : i64
-    %sp_len2 = scalar.constant 12582912 : i64
+    %sp_rec2 = scalar.constant 8388672 : i64
+    %sp_len2 = scalar.constant 25165824 : i64
     %sp_cnt2 = scalar.constant 16 : i64
     %sp_ready2 = func.call @ple_read_indirect(%ple_files, %ple_file_windows, %ple_buffers, %ple_buffer_windows, %sp_ptr1, %ple_req, %sp_rec2, %sp_len2, %ple_req, %sp_cnt2) : (view<1xptr<@HalFile>>, view<2xi64>, view<1xptr<@HalBuffer>>, view<2xi64>, ptr<@HalFence>, ptr<@HalBuffer>, i64, i64, ptr<@HalBuffer>, i64) -> (ref<@HalFence>)
     %sp_ptr2 = ref.borrow %sp_ready2 : ref<@HalFence> -> ptr<@HalFence>
