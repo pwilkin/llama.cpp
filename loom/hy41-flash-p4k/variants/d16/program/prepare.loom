@@ -11,6 +11,8 @@ func.decl import("json") @members(%json: buffer) -> (buffer, i32, i64)
 
 func.decl import("prepare") @stage(%root: buffer, %tag: i64) -> (i32)
 
+global.rodata.def @part_key = bytes("6c6c6d2e70617274")
+
 func.decl import("prepare") @config_i64(%stage: i32, %key: buffer, %value: i64)
 
 func.decl import("prepare") @source(%directory: buffer, %path: buffer) -> (i32)
@@ -118,7 +120,7 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
   %stage_slots = index.constant 128 : index
   %stage_bytes = index.scale %stage_slots, %c4_off : index, offset -> offset
   %header_bytes = index.constant 128 : offset
-  %control_bytes = index.constant 2688 : offset
+  %control_bytes = index.constant 3712 : offset
   // Then one 32-byte sampling record per resident row (control.loom @bind_request).
   %bounded_rows = scalar.assume %rows [range(%rows, 1, 1048576)] : i64
   %row_count = index.cast %bounded_rows : i64 to index
@@ -157,6 +159,12 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
     %spans = view.load %shape_view[%i, 1] : view<[%count]x2xi64> -> i64
     %tag = index.cast %i : index to i64
     %stage = func.call @stage(%root, %tag) : (buffer, i64) -> (i32)
+    %part_key = global.load @part_key : buffer
+    %part_from = scalar.constant 64 : i64
+    %part_split = scalar.cmpi uge, %tokens, %part_from : i64
+    %part_last = scalar.constant 3 : i64
+    %part = scf.select %part_split, %part_last, %c0_i64 : i64
+    func.call @config_i64(%stage, %part_key, %part) : (i32, buffer, i64)
     func.call @config_i64(%stage, %context_key, %context) : (i32, buffer, i64)
     func.call @config_i64(%stage, %pool_key, %pool) : (i32, buffer, i64)
     func.call @config_i64(%stage, %tokens_key, %tokens) : (i32, buffer, i64)
@@ -318,9 +326,65 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
     func.call @parameter(%rstage, %c0_i32, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
     view.store %rstage, %eng_stages[%i] : i32, view<128xi32>
   }
+  // the stages before the last of a split epoch: the table of the first, then of the second
+  %part_key2 = global.load @part_key : buffer
+  scf.for %i = [%c0 to %count step %c1] {
+    %tokens = view.load %shape_view[%i, 0] : view<[%count]x2xi64> -> i64
+    %spans = view.load %shape_view[%i, 1] : view<[%count]x2xi64> -> i64
+    %part_from = scalar.constant 64 : i64
+    %part_split = scalar.cmpi uge, %tokens, %part_from : i64
+    %part_none = scalar.constant -1 : i32
+    %pt1_at = index.constant 2688 : offset
+    %pt1_view = buffer.view %state[%pt1_at] : buffer -> view<128xi32>
+    %pt1_id = scf.if %part_split -> (i32) {
+      %pt1_tag0 = index.cast %i : index to i64
+      %pt1_base = scalar.constant 512 : i64
+      %pt1_tag = scalar.addi %pt1_tag0, %pt1_base : i64
+      %pt1_part = scalar.constant 1 : i64
+      %pt1_stage = func.call @stage(%root, %pt1_tag) : (buffer, i64) -> (i32)
+      func.call @config_i64(%pt1_stage, %part_key2, %pt1_part) : (i32, buffer, i64)
+      func.call @config_i64(%pt1_stage, %context_key, %context) : (i32, buffer, i64)
+      func.call @config_i64(%pt1_stage, %pool_key, %pool) : (i32, buffer, i64)
+      func.call @config_i64(%pt1_stage, %tokens_key, %tokens) : (i32, buffer, i64)
+      func.call @config_i64(%pt1_stage, %spans_key, %spans) : (i32, buffer, i64)
+      scf.if %logits_cfg {
+        %logit_slots = scalar.minsi %spans, %rows : i64
+        func.call @config_i64(%pt1_stage, %logit_slots_key, %logit_slots) : (i32, buffer, i64)
+      }
+      func.call @parameter(%pt1_stage, %c0_i32, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+      scf.yield %pt1_stage : i32
+    } else {
+      scf.yield %part_none : i32
+    }
+    view.store %pt1_id, %pt1_view[%i] : i32, view<128xi32>
+    %pt2_at = index.constant 3200 : offset
+    %pt2_view = buffer.view %state[%pt2_at] : buffer -> view<128xi32>
+    %pt2_id = scf.if %part_split -> (i32) {
+      %pt2_tag0 = index.cast %i : index to i64
+      %pt2_base = scalar.constant 1024 : i64
+      %pt2_tag = scalar.addi %pt2_tag0, %pt2_base : i64
+      %pt2_part = scalar.constant 2 : i64
+      %pt2_stage = func.call @stage(%root, %pt2_tag) : (buffer, i64) -> (i32)
+      func.call @config_i64(%pt2_stage, %part_key2, %pt2_part) : (i32, buffer, i64)
+      func.call @config_i64(%pt2_stage, %context_key, %context) : (i32, buffer, i64)
+      func.call @config_i64(%pt2_stage, %pool_key, %pool) : (i32, buffer, i64)
+      func.call @config_i64(%pt2_stage, %tokens_key, %tokens) : (i32, buffer, i64)
+      func.call @config_i64(%pt2_stage, %spans_key, %spans) : (i32, buffer, i64)
+      scf.if %logits_cfg {
+        %logit_slots = scalar.minsi %spans, %rows : i64
+        func.call @config_i64(%pt2_stage, %logit_slots_key, %logit_slots) : (i32, buffer, i64)
+      }
+      func.call @parameter(%pt2_stage, %c0_i32, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+      scf.yield %pt2_stage : i32
+    } else {
+      scf.yield %part_none : i32
+    }
+    view.store %pt2_id, %pt2_view[%i] : i32, view<128xi32>
+  }
   %eng_per_token = scalar.constant 4096 : i64
   %eng_hdr = scalar.constant 64 : i64
-  %eng_records = scalar.muli %maximum, %eng_per_token : i64
+  %eng_cap = scalar.constant 4096 : i64
+  %eng_records = scalar.muli %eng_cap, %eng_per_token : i64
   %eng_bytes = scalar.addi %eng_records, %eng_hdr : i64
   %eng_ordinal = func.call @eng_declare_requests(%eng_bytes, %eng_hdr) : (i64, i64) -> (i32)
   %eng_at = index.constant 2048 : offset

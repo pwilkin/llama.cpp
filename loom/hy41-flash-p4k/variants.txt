@@ -1,6 +1,6 @@
 all variants/all
-win variants/win
 split variants/split
 y16 variants/y16
+d16 variants/d16
 all-b variants/all
-y16-b variants/y16
+d16-b variants/d16
