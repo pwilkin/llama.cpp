@@ -50560,7 +50560,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -50579,7 +50583,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -50797,7 +50805,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -50816,7 +50828,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -50871,6 +50887,7 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
   kernel.launch @g_hy_idx_score[%t, %chunks](%t, %chunks, %ix42, %ix1, %context, %pool, %iq, %iw, %info, %origins, %arena, %score) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @g_hy_idx_select[%t](%t, %chunks, %info, %score, %sel) : [index](index, index, buffer, buffer, buffer)
   scf.if %gemm {
+    kernel.launch @g_hy_ones[%t](%t, %info, %s_vo) : [index](index, buffer, buffer)
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix1, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_1_attn_sinks, %acc) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     %vo_stride1 = scf.select %huge, %ix8256, %ix8192 : index
     kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride1, %acc, %w_blk_1_attn_v_b, %gate, %info, %vo16) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
@@ -51109,7 +51126,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -51128,7 +51149,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -51404,7 +51429,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -51423,7 +51452,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -51699,7 +51732,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -51718,7 +51755,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -51994,7 +52035,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52013,7 +52058,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52306,7 +52355,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52325,7 +52378,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52601,7 +52658,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52620,7 +52681,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52896,7 +52961,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -52915,7 +52984,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53191,7 +53264,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53210,7 +53287,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53503,7 +53584,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53522,7 +53607,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53816,7 +53905,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53835,7 +53928,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -53868,6 +53965,7 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
     }
   }
   scf.if %gemm {
+    kernel.launch @g_hy_ones[%t](%t, %info, %s_vo) : [index](index, buffer, buffer)
     scf.if %win {
       kernel.launch @g_hy_win_copy[%wpages](%wpages, %t, %ix11, %context, %pool, %info, %origins, %arena, %wkk, %wvt) : [index](index, index, index, index, index, buffer, buffer, buffer, buffer, buffer)
       kernel.launch @g_hy_attn_h64_w512_d[%t](%t, %q, %info, %w_blk_11_attn_sinks, %wkk, %wvt, %acc) : [index](index, buffer, buffer, view<64xf32>, buffer, buffer, buffer)
@@ -54111,7 +54209,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -54130,7 +54232,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -54406,7 +54512,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -54425,7 +54535,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -54718,7 +54832,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -54737,7 +54855,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55013,7 +55135,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55032,7 +55158,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55308,7 +55438,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55327,7 +55461,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55603,7 +55741,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55622,7 +55764,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55915,7 +56061,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -55934,7 +56084,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -56210,7 +56364,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -56229,7 +56387,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -56505,7 +56667,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -56524,7 +56690,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -56816,7 +56986,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -56835,7 +57009,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -57128,7 +57306,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -57147,7 +57329,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -57423,7 +57609,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -57442,7 +57632,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -57718,7 +57912,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -57737,7 +57935,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58013,7 +58215,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58032,7 +58238,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58325,7 +58535,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58344,7 +58558,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58620,7 +58838,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58639,7 +58861,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58915,7 +59141,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -58934,7 +59164,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -59210,7 +59444,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -59229,7 +59467,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -59522,7 +59764,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -59541,7 +59787,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -59833,7 +60083,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -59852,7 +60106,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -60128,7 +60386,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -60147,7 +60409,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -60423,7 +60689,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -60442,7 +60712,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -60735,7 +61009,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -60754,7 +61032,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61030,7 +61312,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61049,7 +61335,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61325,7 +61615,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61344,7 +61638,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61620,7 +61918,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61639,7 +61941,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61932,7 +62238,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -61951,7 +62261,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -62227,7 +62541,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -62246,7 +62564,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -62522,7 +62844,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -62541,7 +62867,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -62817,7 +63147,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -62836,7 +63170,11 @@ command.def public @llm_advance() launch(%weights: buffer, %h: buffer, %metadata
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -64822,7 +65160,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_0_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -64841,7 +65183,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_0_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65053,7 +65399,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_1_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65072,7 +65422,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_1_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65127,6 +65481,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
   kernel.launch @g_hy_idx_score[%t, %chunks](%t, %chunks, %ix42, %ix1, %context, %pool, %iq, %iw, %info, %origins, %arena, %score) : [index, index](index, index, index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
   kernel.launch @g_hy_idx_select[%t](%t, %chunks, %info, %score, %sel) : [index](index, index, buffer, buffer, buffer)
   scf.if %gemm {
+    kernel.launch @g_hy_ones[%t](%t, %info, %s_vo) : [index](index, buffer, buffer)
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix1, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_1_attn_sinks, %acc) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     %vo_stride1 = scf.select %huge, %ix8256, %ix8192 : index
     kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride1, %acc, %w_blk_1_attn_v_b, %gate, %info, %vo16) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
@@ -65361,7 +65716,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_2_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65380,7 +65739,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_2_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65652,7 +66015,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_3_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65671,7 +66038,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_3_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65943,7 +66314,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_4_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -65962,7 +66337,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_4_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -66234,7 +66613,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_5_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -66253,7 +66636,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_5_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -66542,7 +66929,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_6_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -66561,7 +66952,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_6_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -66833,7 +67228,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_7_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -66852,7 +67251,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_7_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -67124,7 +67527,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_8_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -67143,7 +67550,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_8_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -67415,7 +67826,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_9_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -67434,7 +67849,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_9_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -67723,7 +68142,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_10_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -67742,7 +68165,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_10_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68030,7 +68457,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_11_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68049,7 +68480,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_11_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68082,6 +68517,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     }
   }
   scf.if %gemm {
+    kernel.launch @g_hy_ones[%t](%t, %info, %s_vo) : [index](index, buffer, buffer)
     scf.if %win {
       kernel.launch @g_hy_win_copy[%wpages](%wpages, %t, %ix11, %context, %pool, %info, %origins, %arena, %wkk, %wvt) : [index](index, index, index, index, index, buffer, buffer, buffer, buffer, buffer)
       kernel.launch @g_hy_attn_h64_w512_d[%t](%t, %q, %info, %w_blk_11_attn_sinks, %wkk, %wvt, %acc) : [index](index, buffer, buffer, view<64xf32>, buffer, buffer, buffer)
@@ -68321,7 +68757,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_12_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68340,7 +68780,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_12_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68612,7 +69056,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_13_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68631,7 +69079,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_13_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68920,7 +69372,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_14_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -68939,7 +69395,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_14_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -69211,7 +69671,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_15_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -69230,7 +69694,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_15_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -69502,7 +69970,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_16_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -69521,7 +69993,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_16_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -69793,7 +70269,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_17_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -69812,7 +70292,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_17_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70101,7 +70585,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_18_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70120,7 +70608,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_18_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70392,7 +70884,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_19_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70411,7 +70907,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_19_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70683,7 +71183,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_20_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70702,7 +71206,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_20_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -70990,7 +71498,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_21_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71009,7 +71521,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_21_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71298,7 +71814,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_22_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71317,7 +71837,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_22_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71589,7 +72113,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_23_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71608,7 +72136,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_23_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71880,7 +72412,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_24_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -71899,7 +72435,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_24_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -72171,7 +72711,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_25_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -72190,7 +72734,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_25_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -72479,7 +73027,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_26_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -72498,7 +73050,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_26_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -72770,7 +73326,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_27_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -72789,7 +73349,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_27_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73061,7 +73625,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_28_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73080,7 +73648,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_28_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73352,7 +73924,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_29_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73371,7 +73947,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_29_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73660,7 +74240,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_30_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73679,7 +74263,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_30_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73967,7 +74555,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_31_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -73986,7 +74578,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_31_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -74258,7 +74854,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_32_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -74277,7 +74877,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_32_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -74549,7 +75153,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_33_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -74568,7 +75176,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_33_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -74857,7 +75469,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_34_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -74876,7 +75492,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_34_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -75148,7 +75768,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_35_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -75167,7 +75791,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_35_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -75439,7 +76067,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_36_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -75458,7 +76090,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_36_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -75730,7 +76366,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_37_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -75749,7 +76389,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_37_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76038,7 +76682,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_38_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76057,7 +76705,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_38_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76329,7 +76981,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_39_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76348,7 +77004,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_39_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76620,7 +77280,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix1024, %ix16384, %qa16, %s_qa, %w_blk_40_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<17825792xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76639,7 +77303,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix16384](%tp, %ix3072, %ix16384, %h16, %s_h, %w_blk_40_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<53477376xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76911,7 +77579,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_41_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -76930,7 +77602,11 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
           kernel.launch @g_gemm_q8_0_store_m128_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
         }
       } else {
-        kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%tp, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_41_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -77883,7 +78559,11 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
         }
       } else {
         %lvg25 = index.mul %tp, %lvgo : index
-        kernel.launch @g_gemm_q8_0_store_h[%lvg25, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%lvg25, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%lvg25, %ix8192](%tp, %ix1024, %ix8192, %qa16, %s_qa, %w_blk_42_attn_q_b, %qb) : [index, index](index, index, index, buffer, buffer, view<8912896xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
@@ -77907,7 +78587,11 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
         }
       } else {
         %lvg30 = index.mul %tp, %lvgo : index
-        kernel.launch @g_gemm_q8_0_store_h[%lvg30, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        scf.if %gemm {
+          kernel.launch @g_gemm_q8_0_store_h[%lvg30, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        } else {
+          kernel.launch @g_gemm_q8_0_store[%lvg30, %ix8192](%tp, %ix3072, %ix8192, %h16, %s_h, %w_blk_42_attn_gate, %gate) : [index, index](index, index, index, buffer, buffer, view<26738688xi8>, buffer)
+        }
       }
     } else {
       scf.if %single {
