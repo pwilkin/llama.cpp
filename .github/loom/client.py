@@ -24,7 +24,9 @@ PROMPTS = {
 LONG = " ".join(f"On day {i} the ferry carried {i * 37 % 911} passengers and {i * 53 % 89} cars to pier {i % 17}." for i in range(1, 428))
 # 8192 tokens and about 20 more with a question and the chat template: the prompt ends in a chunk of 16 or 32 tokens
 TAIL = " ".join(f"Tank {i} was filled with {i * 41 % 883} litres on shift {i * 13 % 29}." for i in range(1, 585))
-PROMPTS_MORE = {"sum": "What is 17 + 25?", "log": f"{LONG}\n\nHow many passengers did the ferry carry on day 300? Give the number."}
+# about 8000 tokens of ordinary text; the texts above repeat themselves much more, which helps whatever is done once per distinct token group
+GUIDE = (Path(__file__).resolve().parents[2] / "docs" / "build.md").read_text()[:31000]
+PROMPTS_MORE = {"guide": f"{GUIDE}\n\nWhich CMake option turns on the CUDA backend? Give only its name.", "sum": "What is 17 + 25?", "log": f"{LONG}\n\nHow many passengers did the ferry carry on day 300? Give the number."}
 
 # longer replies without reasoning, for speed (--bench)
 BENCH = {
@@ -157,6 +159,8 @@ def run(args):
         errors.append("capital: the reply does not contain Paris")
     if "42" not in result["requests"].get("sum", {"text": "42"})["text"]:
         errors.append("sum: the reply does not contain 42")
+    if "GGML_CUDA" not in result["requests"].get("guide", {"text": "GGML_CUDA"})["text"]:
+        errors.append("guide: the reply does not contain GGML_CUDA")
 
     result["errors"] = errors
     Path(args.output).write_text(json.dumps(result, indent=1, ensure_ascii=False))

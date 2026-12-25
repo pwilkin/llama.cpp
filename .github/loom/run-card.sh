@@ -152,7 +152,7 @@ run_card() {
 # the directory's files replace the ones of the card, and the card's set.py applies the settings
 run_card_variants() {
     local name dir settings SPIN_NS failed=
-    CLIENT_ARGS=${CLIENT_ARGS:---only capital,sum,document,log --bench --recall 15}
+    CLIENT_ARGS=${CLIENT_ARGS:---only capital,sum,document,log,guide --bench --recall 15}
     [ -f "$CARD/variants.txt" ] || fail "no variants.txt in $CARD"
     fetch_card
     mv "$WORK/card" "$WORK/card-base"
