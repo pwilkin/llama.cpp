@@ -3,7 +3,8 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   %c64 = index.constant 64 : index
   %cTN = index.constant 128 : index
   %c256 = index.constant 256 : index
-  %row_tiles = index.div %rows, %c64 : index
+  %cTL = index.constant 64 : index
+  %row_tiles = index.div %rows, %cTL : index
   %out_tiles = index.div %n, %cTN : index
   kernel.launch.config workgroups(%out_tiles, %row_tiles, %c1) workgroup_size(%c256, %c1, %c1) : index
 } launch(%rows_arg: index, %k_arg: index, %n_arg: index, %xrows_arg: index, %tile_info: buffer, %rowmap: buffer, %x: buffer, %scales: buffer, %w: buffer, %w2: buffer, %y: buffer) {
@@ -23,8 +24,11 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   %c128 = index.constant 128 : index
   %c256 = index.constant 256 : index
   %cTN = index.constant 128 : index
+  %cTL = index.constant 64 : index
+  %cQ = index.constant 4 : index
+  %cKC = index.constant 128 : index
   %c0_i32 = scalar.constant 0 : i32
-  %row_tile_count = index.div %rows, %c64 : index
+  %row_tile_count = index.div %rows, %cTL : index
   %out_tile_count = index.div %n, %cTN : index
   %row_group_id = kernel.workgroup.id<y> : index
   %out_group_id = kernel.workgroup.id<x> : index
@@ -60,7 +64,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   %cw_lane32 = index.cast %lane : index to i32
   %cw_from0 = scalar.andi %cw_lane32, %cw_c15 : i32
   %cw_from1 = scalar.ori %cw_from0, %cw_x16 : i32
-  %row_origin = index.mul %row_group, %c64 : index
+  %row_origin = index.mul %row_group, %cTL : index
   %out_origin = index.mul %out_group, %cTN : index
   %wcols = index.constant 16 : index
   %wave_col_v = index.mul %wave, %wcols : index
@@ -76,12 +80,12 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   %inv_tile = buffer.alloca<workgroup> align(16) %inv_bytes : buffer
   %inv_view = buffer.view %inv_tile[%origin] : buffer -> view<64x16xf32>
   // thread t stages activation row t/4, K columns (t%4)*32 .. +32 of each chunk
-  %stage_row = index.div %workitem, %c4 : index
-  %stage_q = index.rem %workitem, %c4 : index
+  %stage_row = index.div %workitem, %cQ : index
+  %stage_q = index.rem %workitem, %cQ : index
   %stage_col0 = index.mul %stage_q, %c32 : index
   %stage_col1 = index.add %stage_col0, %c16 : index
   %stage_tile_row = index.add %row_origin, %stage_row : index
-  %rm_rows = index.mul %row_tile_count, %c64 : index
+  %rm_rows = index.mul %row_tile_count, %cTL : index
   %rm_view = buffer.view %rowmap[%origin] : buffer -> view<[%rm_rows]xi32>
   %st_prow = index.assume %stage_tile_row [lt(%stage_tile_row, %rm_rows)] : index
   %st_a32 = view.load %rm_view[%st_prow] : view<[%rm_rows]xi32> -> i32
@@ -112,7 +116,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   %nch = index.constant 12 : index
   %ch_last = index.constant 11 : index
   // inverse row scales of the tile (result layout) for the epilogue
-  %writer = index.cmp ult, %workitem, %c64 : index
+  %writer = index.cmp ult, %workitem, %cTL : index
   scf.if %writer {
     %iv_tr = index.add %row_origin, %workitem : index
     %iv_prow = index.assume %iv_tr [lt(%iv_tr, %rm_rows)] : index
@@ -134,7 +138,8 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   %tile_offset = index.scale %tile_first, %two_b : index, offset -> offset
   %y_view = buffer.view %y[%tile_offset] : buffer -> view<64x128xf16, %y_layout>
   %c48 = index.constant 48 : index
-  %nf1 = index.cmp ule, %tile_rows, %c16 : index
+  %nfr1 = index.constant 16 : index
+  %nf1 = index.cmp ule, %tile_rows, %nfr1 : index
   scf.if %nf1 {
     // nf = 1
     %stage_live_n1 = index.cmp ult, %stage_row, %c16 : index
@@ -165,7 +170,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11p_n1 = vector.load %hv11p_n1[0] : view<36xi8> -> vector<4xi8>
     %q12p_n1 = vector.load %hv11p_n1[4] : view<36xi8> -> vector<16xi8>
     %q13p_n1 = vector.load %hv11p_n1[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n1 = index.mul %c0, %c128 : index
+    %xkp_n1 = index.mul %c0, %cKC : index
     %xc0p_n1 = index.add %xkp_n1, %stage_col0 : index
     %xc1p_n1 = index.add %xkp_n1, %stage_col1 : index
     %xr0p_n1 = vector.load %x_view[%x_row, %xc0p_n1] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -208,7 +213,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11n_n1 = vector.load %hv11n_n1[0] : view<36xi8> -> vector<4xi8>
     %q12n_n1 = vector.load %hv11n_n1[4] : view<36xi8> -> vector<16xi8>
     %q13n_n1 = vector.load %hv11n_n1[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n1 = index.mul %chn_n1, %c128 : index
+    %xkn_n1 = index.mul %chn_n1, %cKC : index
     %xc0n_n1 = index.add %xkn_n1, %stage_col0 : index
     %xc1n_n1 = index.add %xkn_n1, %stage_col1 : index
     %xr0n_n1 = vector.load %x_view[%x_row, %xc0n_n1] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -838,7 +843,8 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %acth0_n1 = vector.fptrunc %act0_n1 : vector<8xf32> to vector<8xf16>
     vector.fragment.store<result> %acth0_n1, %y_view[%er0_n1, %wave_col] shape [%c16, %c16] : vector<8xf16>, view<64x128xf16, %y_layout>
   } else {
-  %nf2 = index.cmp ule, %tile_rows, %c32 : index
+  %nfr2 = index.constant 32 : index
+  %nf2 = index.cmp ule, %tile_rows, %nfr2 : index
   scf.if %nf2 {
     // nf = 2
     %stage_live_n2 = index.cmp ult, %stage_row, %c32 : index
@@ -869,7 +875,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11p_n2 = vector.load %hv11p_n2[0] : view<36xi8> -> vector<4xi8>
     %q12p_n2 = vector.load %hv11p_n2[4] : view<36xi8> -> vector<16xi8>
     %q13p_n2 = vector.load %hv11p_n2[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n2 = index.mul %c0, %c128 : index
+    %xkp_n2 = index.mul %c0, %cKC : index
     %xc0p_n2 = index.add %xkp_n2, %stage_col0 : index
     %xc1p_n2 = index.add %xkp_n2, %stage_col1 : index
     %xr0p_n2 = vector.load %x_view[%x_row, %xc0p_n2] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -912,7 +918,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11n_n2 = vector.load %hv11n_n2[0] : view<36xi8> -> vector<4xi8>
     %q12n_n2 = vector.load %hv11n_n2[4] : view<36xi8> -> vector<16xi8>
     %q13n_n2 = vector.load %hv11n_n2[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n2 = index.mul %chn_n2, %c128 : index
+    %xkn_n2 = index.mul %chn_n2, %cKC : index
     %xc0n_n2 = index.add %xkn_n2, %stage_col0 : index
     %xc1n_n2 = index.add %xkn_n2, %stage_col1 : index
     %xr0n_n2 = vector.load %x_view[%x_row, %xc0n_n2] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -1585,7 +1591,8 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %acth1_n2 = vector.fptrunc %act1_n2 : vector<8xf32> to vector<8xf16>
     vector.fragment.store<result> %acth1_n2, %y_view[%er1_n2, %wave_col] shape [%c16, %c16] : vector<8xf16>, view<64x128xf16, %y_layout>
   } else {
-  %nf3 = index.cmp ule, %tile_rows, %c48 : index
+  %nfr3 = index.constant 48 : index
+  %nf3 = index.cmp ule, %tile_rows, %nfr3 : index
   scf.if %nf3 {
     // nf = 3
     %nfrows3_n3 = index.constant 48 : index
@@ -1617,7 +1624,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11p_n3 = vector.load %hv11p_n3[0] : view<36xi8> -> vector<4xi8>
     %q12p_n3 = vector.load %hv11p_n3[4] : view<36xi8> -> vector<16xi8>
     %q13p_n3 = vector.load %hv11p_n3[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n3 = index.mul %c0, %c128 : index
+    %xkp_n3 = index.mul %c0, %cKC : index
     %xc0p_n3 = index.add %xkp_n3, %stage_col0 : index
     %xc1p_n3 = index.add %xkp_n3, %stage_col1 : index
     %xr0p_n3 = vector.load %x_view[%x_row, %xc0p_n3] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -1660,7 +1667,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11n_n3 = vector.load %hv11n_n3[0] : view<36xi8> -> vector<4xi8>
     %q12n_n3 = vector.load %hv11n_n3[4] : view<36xi8> -> vector<16xi8>
     %q13n_n3 = vector.load %hv11n_n3[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n3 = index.mul %chn_n3, %c128 : index
+    %xkn_n3 = index.mul %chn_n3, %cKC : index
     %xc0n_n3 = index.add %xkn_n3, %stage_col0 : index
     %xc1n_n3 = index.add %xkn_n3, %stage_col1 : index
     %xr0n_n3 = vector.load %x_view[%x_row, %xc0n_n3] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -2405,7 +2412,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11p_n4 = vector.load %hv11p_n4[0] : view<36xi8> -> vector<4xi8>
     %q12p_n4 = vector.load %hv11p_n4[4] : view<36xi8> -> vector<16xi8>
     %q13p_n4 = vector.load %hv11p_n4[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n4 = index.mul %c0, %c128 : index
+    %xkp_n4 = index.mul %c0, %cKC : index
     %xc0p_n4 = index.add %xkp_n4, %stage_col0 : index
     %xc1p_n4 = index.add %xkp_n4, %stage_col1 : index
     %xr0p_n4 = vector.load %x_view[%x_row, %xc0p_n4] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -2448,7 +2455,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
     %h11n_n4 = vector.load %hv11n_n4[0] : view<36xi8> -> vector<4xi8>
     %q12n_n4 = vector.load %hv11n_n4[4] : view<36xi8> -> vector<16xi8>
     %q13n_n4 = vector.load %hv11n_n4[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n4 = index.mul %chn_n4, %c128 : index
+    %xkn_n4 = index.mul %chn_n4, %cKC : index
     %xc0n_n4 = index.add %xkn_n4, %stage_col0 : index
     %xc1n_n4 = index.add %xkn_n4, %stage_col1 : index
     %xr0n_n4 = vector.load %x_view[%x_row, %xc0n_n4] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -3209,6 +3216,7 @@ kernel.def export("g_moe_ggu_nvfp4_k1536") @g_moe_ggu_nvfp4_k1536(%rows: index, 
   }
   }
   }
+
   }
   kernel.return
 }
@@ -3217,7 +3225,8 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   %c64 = index.constant 64 : index
   %cTN = index.constant 256 : index
   %c256 = index.constant 256 : index
-  %row_tiles = index.div %rows, %c64 : index
+  %cTL = index.constant 64 : index
+  %row_tiles = index.div %rows, %cTL : index
   %out_tiles = index.div %n, %cTN : index
   kernel.launch.config workgroups(%out_tiles, %row_tiles, %c1) workgroup_size(%c256, %c1, %c1) : index
 } launch(%rows_arg: index, %k_arg: index, %n_arg: index, %xrows_arg: index, %tile_info: buffer, %rowmap: buffer, %x: buffer, %scales: buffer, %w: buffer, %y: buffer) {
@@ -3237,8 +3246,11 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   %c128 = index.constant 128 : index
   %c256 = index.constant 256 : index
   %cTN = index.constant 256 : index
+  %cTL = index.constant 64 : index
+  %cQ = index.constant 4 : index
+  %cKC = index.constant 128 : index
   %c0_i32 = scalar.constant 0 : i32
-  %row_tile_count = index.div %rows, %c64 : index
+  %row_tile_count = index.div %rows, %cTL : index
   %out_tile_count = index.div %n, %cTN : index
   %row_group_id = kernel.workgroup.id<y> : index
   %out_group_id = kernel.workgroup.id<x> : index
@@ -3274,7 +3286,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   %cw_lane32 = index.cast %lane : index to i32
   %cw_from0 = scalar.andi %cw_lane32, %cw_c15 : i32
   %cw_from1 = scalar.ori %cw_from0, %cw_x16 : i32
-  %row_origin = index.mul %row_group, %c64 : index
+  %row_origin = index.mul %row_group, %cTL : index
   %out_origin = index.mul %out_group, %cTN : index
   %wcols = index.constant 32 : index
   %wave_col_v = index.mul %wave, %wcols : index
@@ -3290,8 +3302,8 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   %inv_tile = buffer.alloca<workgroup> align(16) %inv_bytes : buffer
   %inv_view = buffer.view %inv_tile[%origin] : buffer -> view<64x16xf32>
   // thread t stages activation row t/4, K columns (t%4)*32 .. +32 of each chunk
-  %stage_row = index.div %workitem, %c4 : index
-  %stage_q = index.rem %workitem, %c4 : index
+  %stage_row = index.div %workitem, %cQ : index
+  %stage_q = index.rem %workitem, %cQ : index
   %stage_col0 = index.mul %stage_q, %c32 : index
   %stage_col1 = index.add %stage_col0, %c16 : index
   %stage_tile_row = index.add %row_origin, %stage_row : index
@@ -3316,7 +3328,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   %nch = index.constant 12 : index
   %ch_last = index.constant 11 : index
   // inverse row scales of the tile (result layout) for the epilogue
-  %writer = index.cmp ult, %workitem, %c64 : index
+  %writer = index.cmp ult, %workitem, %cTL : index
   scf.if %writer {
     %iv_tr = index.add %row_origin, %workitem : index
     %iv_row = index.assume %iv_tr [lt(%iv_tr, %xrows)] : index
@@ -3332,7 +3344,8 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   %tile_offset = index.scale %tile_first, %four : index, offset -> offset
   %y_view = buffer.view %y[%tile_offset] : buffer -> view<64x256xf32, %y_layout>
   %c48 = index.constant 48 : index
-  %nf1 = index.cmp ule, %tile_rows, %c16 : index
+  %nfr1 = index.constant 16 : index
+  %nf1 = index.cmp ule, %tile_rows, %nfr1 : index
   scf.if %nf1 {
     // nf = 1
     %stage_live_n1 = index.cmp ult, %stage_row, %c16 : index
@@ -3363,7 +3376,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11p_n1 = vector.load %hv11p_n1[0] : view<36xi8> -> vector<4xi8>
     %q12p_n1 = vector.load %hv11p_n1[4] : view<36xi8> -> vector<16xi8>
     %q13p_n1 = vector.load %hv11p_n1[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n1 = index.mul %c0, %c128 : index
+    %xkp_n1 = index.mul %c0, %cKC : index
     %xc0p_n1 = index.add %xkp_n1, %stage_col0 : index
     %xc1p_n1 = index.add %xkp_n1, %stage_col1 : index
     %xr0p_n1 = vector.load %x_view[%x_row, %xc0p_n1] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -3404,7 +3417,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11n_n1 = vector.load %hv11n_n1[0] : view<36xi8> -> vector<4xi8>
     %q12n_n1 = vector.load %hv11n_n1[4] : view<36xi8> -> vector<16xi8>
     %q13n_n1 = vector.load %hv11n_n1[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n1 = index.mul %chn_n1, %c128 : index
+    %xkn_n1 = index.mul %chn_n1, %cKC : index
     %xc0n_n1 = index.add %xkn_n1, %stage_col0 : index
     %xc1n_n1 = index.add %xkn_n1, %stage_col1 : index
     %xr0n_n1 = vector.load %x_view[%x_row, %xc0n_n1] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -4028,7 +4041,8 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     vector.fragment.store<result> %o0_0_n1, %y_view[%er0_n1, %wave_col] shape [%c16, %c16] : vector<8xf32>, view<64x256xf32, %y_layout>
     vector.fragment.store<result> %o1_0_n1, %y_view[%er0_n1, %wc16_0_n1] shape [%c16, %c16] : vector<8xf32>, view<64x256xf32, %y_layout>
   } else {
-  %nf2 = index.cmp ule, %tile_rows, %c32 : index
+  %nfr2 = index.constant 32 : index
+  %nf2 = index.cmp ule, %tile_rows, %nfr2 : index
   scf.if %nf2 {
     // nf = 2
     %stage_live_n2 = index.cmp ult, %stage_row, %c32 : index
@@ -4059,7 +4073,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11p_n2 = vector.load %hv11p_n2[0] : view<36xi8> -> vector<4xi8>
     %q12p_n2 = vector.load %hv11p_n2[4] : view<36xi8> -> vector<16xi8>
     %q13p_n2 = vector.load %hv11p_n2[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n2 = index.mul %c0, %c128 : index
+    %xkp_n2 = index.mul %c0, %cKC : index
     %xc0p_n2 = index.add %xkp_n2, %stage_col0 : index
     %xc1p_n2 = index.add %xkp_n2, %stage_col1 : index
     %xr0p_n2 = vector.load %x_view[%x_row, %xc0p_n2] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -4100,7 +4114,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11n_n2 = vector.load %hv11n_n2[0] : view<36xi8> -> vector<4xi8>
     %q12n_n2 = vector.load %hv11n_n2[4] : view<36xi8> -> vector<16xi8>
     %q13n_n2 = vector.load %hv11n_n2[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n2 = index.mul %chn_n2, %c128 : index
+    %xkn_n2 = index.mul %chn_n2, %cKC : index
     %xc0n_n2 = index.add %xkn_n2, %stage_col0 : index
     %xc1n_n2 = index.add %xkn_n2, %stage_col1 : index
     %xr0n_n2 = vector.load %x_view[%x_row, %xc0n_n2] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -4763,7 +4777,8 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     vector.fragment.store<result> %o0_1_n2, %y_view[%er1_n2, %wave_col] shape [%c16, %c16] : vector<8xf32>, view<64x256xf32, %y_layout>
     vector.fragment.store<result> %o1_1_n2, %y_view[%er1_n2, %wc16_1_n2] shape [%c16, %c16] : vector<8xf32>, view<64x256xf32, %y_layout>
   } else {
-  %nf3 = index.cmp ule, %tile_rows, %c48 : index
+  %nfr3 = index.constant 48 : index
+  %nf3 = index.cmp ule, %tile_rows, %nfr3 : index
   scf.if %nf3 {
     // nf = 3
     %nfrows3_n3 = index.constant 48 : index
@@ -4795,7 +4810,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11p_n3 = vector.load %hv11p_n3[0] : view<36xi8> -> vector<4xi8>
     %q12p_n3 = vector.load %hv11p_n3[4] : view<36xi8> -> vector<16xi8>
     %q13p_n3 = vector.load %hv11p_n3[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n3 = index.mul %c0, %c128 : index
+    %xkp_n3 = index.mul %c0, %cKC : index
     %xc0p_n3 = index.add %xkp_n3, %stage_col0 : index
     %xc1p_n3 = index.add %xkp_n3, %stage_col1 : index
     %xr0p_n3 = vector.load %x_view[%x_row, %xc0p_n3] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -4836,7 +4851,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11n_n3 = vector.load %hv11n_n3[0] : view<36xi8> -> vector<4xi8>
     %q12n_n3 = vector.load %hv11n_n3[4] : view<36xi8> -> vector<16xi8>
     %q13n_n3 = vector.load %hv11n_n3[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n3 = index.mul %chn_n3, %c128 : index
+    %xkn_n3 = index.mul %chn_n3, %cKC : index
     %xc0n_n3 = index.add %xkn_n3, %stage_col0 : index
     %xc1n_n3 = index.add %xkn_n3, %stage_col1 : index
     %xr0n_n3 = vector.load %x_view[%x_row, %xc0n_n3] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -5567,7 +5582,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11p_n4 = vector.load %hv11p_n4[0] : view<36xi8> -> vector<4xi8>
     %q12p_n4 = vector.load %hv11p_n4[4] : view<36xi8> -> vector<16xi8>
     %q13p_n4 = vector.load %hv11p_n4[20] : view<36xi8> -> vector<16xi8>
-    %xkp_n4 = index.mul %c0, %c128 : index
+    %xkp_n4 = index.mul %c0, %cKC : index
     %xc0p_n4 = index.add %xkp_n4, %stage_col0 : index
     %xc1p_n4 = index.add %xkp_n4, %stage_col1 : index
     %xr0p_n4 = vector.load %x_view[%x_row, %xc0p_n4] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -5608,7 +5623,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
     %h11n_n4 = vector.load %hv11n_n4[0] : view<36xi8> -> vector<4xi8>
     %q12n_n4 = vector.load %hv11n_n4[4] : view<36xi8> -> vector<16xi8>
     %q13n_n4 = vector.load %hv11n_n4[20] : view<36xi8> -> vector<16xi8>
-    %xkn_n4 = index.mul %chn_n4, %c128 : index
+    %xkn_n4 = index.mul %chn_n4, %cKC : index
     %xc0n_n4 = index.add %xkn_n4, %stage_col0 : index
     %xc1n_n4 = index.add %xkn_n4, %stage_col1 : index
     %xr0n_n4 = vector.load %x_view[%x_row, %xc0n_n4] : view<[%xrows]x[%k]xf16> -> vector<16xf16>
@@ -6351,6 +6366,7 @@ kernel.def export("g_moe_gdn_nvfp4_k1536") @g_moe_gdn_nvfp4_k1536(%rows: index, 
   }
   }
   }
+
   }
   kernel.return
 }
