@@ -1,3 +1,4 @@
-flat variants/flat
 pool variants/pool
-all variants/all
+sleep variants/pool SPIN_NS=0
+pool-b variants/pool
+sleep-b variants/pool SPIN_NS=0

@@ -53,6 +53,11 @@ sample_memory() {
         for f in /sys/class/drm/card*/device/mem_info_{vram,gtt}_used; do
             [ ! -r "$f" ] || printf ' %s=%s' "$(basename "$f")" "$(cat "$f")"
         done
+        for f in /sys/class/drm/card*/device/hwmon/hwmon*/{power1_average,power1_input,freq1_input,temp1_input}; do
+            [ ! -r "$f" ] || printf ' %s=%s' "$(basename "$f")" "$(cat "$f" 2>/dev/null)"
+        done
+        # CPU time of the server so far, in clock ticks
+        [ -z "${1:-}" ] || awk '{printf " server_cpu_ticks=%d", $14 + $15}' "/proc/$1/stat" 2>/dev/null || true
         echo
     done
 }
@@ -109,9 +114,9 @@ serve_card() {
     local tag=${1:-} state= profile=()
     [ -z "$TIMELINE" ] || profile=("--device_profiling_output=$OUT/timeline$tag.ireeprof")
     # shellcheck disable=SC2086
-    "$venv/bin/loom-serve" --model="$WORK/card" --device='amdgpu://?completion_spin_ns=4294967295' --listen="127.0.0.1:$port" $SERVE_ARGS "${profile[@]}" > "$OUT/loom-serve$tag.log" 2>&1 &
+    "$venv/bin/loom-serve" --model="$WORK/card" --device="amdgpu://?completion_spin_ns=${SPIN_NS:-4294967295}" --listen="127.0.0.1:$port" $SERVE_ARGS "${profile[@]}" > "$OUT/loom-serve$tag.log" 2>&1 &
     server_pid=$!
-    sample_memory > "$OUT/loom-memory$tag.log" &
+    sample_memory "$server_pid" > "$OUT/loom-memory$tag.log" &
     sampler_pid=$!
 
     for ((i = 0; i < LOAD_TIMEOUT; i++)); do
@@ -145,7 +150,7 @@ run_card() {
 # the card, then the same weights with other programs or settings: variants.txt has a line "NAME DIRECTORY [KEY=VALUE...]" per variant:
 # the directory's files replace the ones of the card, and the card's set.py applies the settings
 run_card_variants() {
-    local name dir settings failed=
+    local name dir settings SPIN_NS failed=
     CLIENT_ARGS=${CLIENT_ARGS:---only capital,document,log --bench}
     [ -f "$CARD/variants.txt" ] || fail "no variants.txt in $CARD"
     fetch_card
@@ -157,6 +162,9 @@ run_card_variants() {
         (cd "$CARD/$dir" && find . -type f \( -name '*.loom' -o -name model.json -o -name llm_config.json \) -not -path './variants/*') | while read -r f; do
             cp --remove-destination "$CARD/$dir/$f" "$WORK/card/$f"
         done
+        # SPIN_NS=N: how long the server watches for a completion before it sleeps; the other settings are the card's
+        SPIN_NS=
+        [[ $settings != SPIN_NS=* ]] || { SPIN_NS=${settings#SPIN_NS=}; SPIN_NS=${SPIN_NS%% *}; settings=${settings#SPIN_NS="$SPIN_NS"}; settings=${settings# }; }
         # shellcheck disable=SC2086
         [ -z "$settings" ] || python3 "$CARD/set.py" "$WORK/card" $settings
         echo "== variant $name"
