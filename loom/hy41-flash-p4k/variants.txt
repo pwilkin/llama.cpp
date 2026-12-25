@@ -1,3 +1,3 @@
+tp8k variants/tp8k prefill=8192 sessions=64
 p8k variants/p8k prefill=8192 sessions=64
-al variants/al sessions=64
-p8k-b variants/p8k prefill=8192 sessions=64
+tp8k-b variants/tp8k prefill=8192 sessions=64
