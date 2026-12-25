@@ -1,4 +1,4 @@
+idx variants/idx
 pool variants/pool
-sleep variants/pool SPIN_NS=0
-pool-b variants/pool
-sleep-b variants/pool SPIN_NS=0
+all variants/all
+idx-b variants/idx

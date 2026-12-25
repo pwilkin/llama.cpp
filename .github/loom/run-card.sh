@@ -151,7 +151,7 @@ run_card() {
 # the directory's files replace the ones of the card, and the card's set.py applies the settings
 run_card_variants() {
     local name dir settings SPIN_NS failed=
-    CLIENT_ARGS=${CLIENT_ARGS:---only capital,document,log --bench}
+    CLIENT_ARGS=${CLIENT_ARGS:---only capital,document,log --bench --recall 15}
     [ -f "$CARD/variants.txt" ] || fail "no variants.txt in $CARD"
     fetch_card
     mv "$WORK/card" "$WORK/card-base"
@@ -271,7 +271,7 @@ run_roofline() {
     "$venv/bin/python" "$here/roofline/bench.py" "$CARD/program/llm.loom" "$venv/bin" "$WORK/roofline" "$OUT/roofline.json" 2>&1 | tee "$OUT/roofline.txt"
 }
 
-# the kernels in ktest/<preset> (expert, fuse, hg, pool or dense) against their reference, and their speed
+# the kernels in ktest/<preset> (expert, fuse, hg, pool, dense or idx) against their reference, and their speed
 run_kernel_test() {
     "$venv/bin/pip" install -q numpy
     local t=${PRESET:-expert} args=()

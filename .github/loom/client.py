@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import random
 import re
 import sys
 import time
@@ -31,6 +32,23 @@ BENCH = {
     "edit": "Rewrite this function with type hints and a docstring, and change nothing else:\n\ndef merge(a, b):\n    out = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n"
             "        if a[i] <= b[j]:\n            out.append(a[i])\n            i += 1\n        else:\n            out.append(b[j])\n            j += 1\n    return out + a[i:] + b[j:]",
 }
+
+
+# lookups in the two long prompts (--recall N per kind), answered without reasoning: how well the prefilled cache serves
+def recall_jobs(n):
+    rng = random.Random(41)
+    boxes, people, cars = (lambda i: i * 31 % 997), (lambda i: i * 37 % 911), (lambda i: i * 53 % 89)
+    end = "Reply with the number only."
+    for _ in range(n):
+        i, j = rng.sample(range(1, 400), 2)
+        yield "record", f"{DOC}\n\nHow many boxes are there in record {i}? {end}", boxes(i)
+        yield "record_sum", f"{DOC}\n\nHow many boxes do records {i} and {j} hold together? {end}", boxes(i) + boxes(j)
+        yield "record_of", f"{DOC}\n\nWhich record holds {boxes(i)} boxes? {end}", i
+    for _ in range(n):
+        i, j = rng.sample(range(1, 428), 2)
+        yield "day", f"{LONG}\n\nHow many cars did the ferry carry on day {i}? {end}", cars(i)
+        yield "day_sum", f"{LONG}\n\nHow many passengers did the ferry carry on days {i} and {j} together? {end}", people(i) + people(j)
+        yield "day_of", f"{LONG}\n\nOn which day did the ferry carry {people(i)} passengers? {end}", i
 
 
 def request(url, model, prompt, max_tokens, **extra):
@@ -118,6 +136,13 @@ def run(args):
             errors.append(f"{name}: empty reply")
         if not row["repeat_identical"]:
             errors.append(f"{name}: a greedy request gave two different replies")
+    if args.recall:
+        hits = {}
+        for kind, prompt, want in recall_jobs(args.recall):
+            text = request(args.url, model, prompt, 24, reasoning_effort="none")["text"]
+            hits.setdefault(kind, []).append([want, text, re.findall(r"\d+", text.replace(",", ""))[-1:] == [str(want)]])
+        result["recall"] = hits
+        print("recall:", {kind: f"{sum(h[2] for h in rows)}/{len(rows)}" for kind, rows in hits.items()}, flush=True)
     if "paris" not in result["requests"].get("capital", {"text": "paris"})["text"].lower():
         errors.append("capital: the reply does not contain Paris")
 
@@ -160,6 +185,11 @@ def report(args):
         proposed, accepted = (sum(r.get(key) or 0 for r in rows) for key in ("draft_proposed", "draft_accepted"))
         out = sum(r["completion_tokens"] for r in rows)
         print(f"| {engine} | {fmt(prefill(max(rows, key=lambda r: r['prompt_tokens'] or 0)))} | {fmt(mean('decode_tok_s'))} | {fmt(mean('repeat_decode_tok_s'))} | {fmt(out / max(1, out - accepted), 2)} | {f'{accepted:.0f}/{proposed:.0f}' if proposed else '-'} |")
+    kinds = next((list(r["recall"]) for r in found.values() if "recall" in r), [])
+    if kinds:
+        print(f"\n| engine, lookups answered right | {' | '.join(kinds)} |\n|---|{'---|' * len(kinds)}")
+        for engine, result in found.items():
+            print(f"| {engine} | {' | '.join(f'{sum(h[2] for h in rows)}/{len(rows)}' for rows in result.get('recall', {}).values())} |")
     groups = sorted({k.split("-")[0] for r in found.values() for k in r["requests"] if "-" in k})
     if groups:
         print(f"\n| engine, ms per token on the repeat | {' | '.join(groups)} |\n|---|{'---|' * len(groups)}")
@@ -193,6 +223,7 @@ p.add_argument("--max-tokens", type=int, default=128)
 p.add_argument("--check", action="store_true", help="exit 1 when a reply check fails")
 p.add_argument("--only", default=",".join(PROMPTS), help="comma-separated prompt names")
 p.add_argument("--once", action="store_true", help="send every prompt once: no repeat check")
+p.add_argument("--recall", type=int, default=0, metavar="N", help="also ask N lookups of each kind in the long prompts")
 p.add_argument("--prompts", type=Path, help="a JSON file {name: prompt} to use instead")
 p.add_argument("--bench", action="store_true", help="also send the longer speed prompts")
 p.set_defaults(func=run)
