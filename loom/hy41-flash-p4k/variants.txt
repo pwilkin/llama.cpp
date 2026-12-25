@@ -1,6 +1,2 @@
-t8k variants/t8k prefill=8192 sessions=64
-p8k variants/p8k prefill=8192 sessions=64
-t4k variants/t4k prefill=8192 sessions=64
-t8k-b variants/t8k prefill=8192 sessions=64
-p8k-b variants/p8k prefill=8192 sessions=64
-t4k-b variants/t4k prefill=8192 sessions=64
+main .
+main-b .

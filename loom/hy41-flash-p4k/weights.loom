@@ -10,6 +10,8 @@ func.decl import("prepare") @config_i64(%stage: i32, %key: buffer, %value: i64)
 
 global.rodata.def @root0 = bytes("6c6c6d5f707265705f663332655f626631365f636f7079")
 
+global.rodata.def @root1 = bytes("6c6c6d5f707265705f71385f30635f71385f3074")
+
 global.rodata.def @blocks_key = bytes("6c6c6d2e707265705f626c6f636b73")
 
 global.rodata.def @input_key = bytes("6c6c6d2e707265705f696e707574")
@@ -17,128 +19,218 @@ global.rodata.def @input_key = bytes("6c6c6d2e707265705f696e707574")
 // "blk.1.ffn_gate_inp.weight"
 global.rodata.def @k0 = bytes("626c6b2e312e66666e5f676174655f696e702e776569676874")
 
+// "blk.10.attn_output.weight"
+global.rodata.def @k1 = bytes("626c6b2e31302e6174746e5f6f75747075742e776569676874")
+
 // "blk.10.ffn_gate_inp.weight"
-global.rodata.def @k1 = bytes("626c6b2e31302e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k2 = bytes("626c6b2e31302e66666e5f676174655f696e702e776569676874")
+
+// "blk.11.attn_output.weight"
+global.rodata.def @k3 = bytes("626c6b2e31312e6174746e5f6f75747075742e776569676874")
 
 // "blk.11.ffn_gate_inp.weight"
-global.rodata.def @k2 = bytes("626c6b2e31312e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k4 = bytes("626c6b2e31312e66666e5f676174655f696e702e776569676874")
+
+// "blk.12.attn_output.weight"
+global.rodata.def @k5 = bytes("626c6b2e31322e6174746e5f6f75747075742e776569676874")
 
 // "blk.12.ffn_gate_inp.weight"
-global.rodata.def @k3 = bytes("626c6b2e31322e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k6 = bytes("626c6b2e31322e66666e5f676174655f696e702e776569676874")
 
 // "blk.13.ffn_gate_inp.weight"
-global.rodata.def @k4 = bytes("626c6b2e31332e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k7 = bytes("626c6b2e31332e66666e5f676174655f696e702e776569676874")
+
+// "blk.14.attn_output.weight"
+global.rodata.def @k8 = bytes("626c6b2e31342e6174746e5f6f75747075742e776569676874")
 
 // "blk.14.ffn_gate_inp.weight"
-global.rodata.def @k5 = bytes("626c6b2e31342e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k9 = bytes("626c6b2e31342e66666e5f676174655f696e702e776569676874")
+
+// "blk.15.attn_output.weight"
+global.rodata.def @k10 = bytes("626c6b2e31352e6174746e5f6f75747075742e776569676874")
 
 // "blk.15.ffn_gate_inp.weight"
-global.rodata.def @k6 = bytes("626c6b2e31352e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k11 = bytes("626c6b2e31352e66666e5f676174655f696e702e776569676874")
+
+// "blk.16.attn_output.weight"
+global.rodata.def @k12 = bytes("626c6b2e31362e6174746e5f6f75747075742e776569676874")
 
 // "blk.16.ffn_gate_inp.weight"
-global.rodata.def @k7 = bytes("626c6b2e31362e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k13 = bytes("626c6b2e31362e66666e5f676174655f696e702e776569676874")
 
 // "blk.17.ffn_gate_inp.weight"
-global.rodata.def @k8 = bytes("626c6b2e31372e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k14 = bytes("626c6b2e31372e66666e5f676174655f696e702e776569676874")
+
+// "blk.18.attn_output.weight"
+global.rodata.def @k15 = bytes("626c6b2e31382e6174746e5f6f75747075742e776569676874")
 
 // "blk.18.ffn_gate_inp.weight"
-global.rodata.def @k9 = bytes("626c6b2e31382e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k16 = bytes("626c6b2e31382e66666e5f676174655f696e702e776569676874")
+
+// "blk.19.attn_output.weight"
+global.rodata.def @k17 = bytes("626c6b2e31392e6174746e5f6f75747075742e776569676874")
 
 // "blk.19.ffn_gate_inp.weight"
-global.rodata.def @k10 = bytes("626c6b2e31392e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k18 = bytes("626c6b2e31392e66666e5f676174655f696e702e776569676874")
+
+// "blk.2.attn_output.weight"
+global.rodata.def @k19 = bytes("626c6b2e322e6174746e5f6f75747075742e776569676874")
 
 // "blk.2.ffn_gate_inp.weight"
-global.rodata.def @k11 = bytes("626c6b2e322e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k20 = bytes("626c6b2e322e66666e5f676174655f696e702e776569676874")
+
+// "blk.20.attn_output.weight"
+global.rodata.def @k21 = bytes("626c6b2e32302e6174746e5f6f75747075742e776569676874")
 
 // "blk.20.ffn_gate_inp.weight"
-global.rodata.def @k12 = bytes("626c6b2e32302e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k22 = bytes("626c6b2e32302e66666e5f676174655f696e702e776569676874")
 
 // "blk.21.ffn_gate_inp.weight"
-global.rodata.def @k13 = bytes("626c6b2e32312e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k23 = bytes("626c6b2e32312e66666e5f676174655f696e702e776569676874")
+
+// "blk.22.attn_output.weight"
+global.rodata.def @k24 = bytes("626c6b2e32322e6174746e5f6f75747075742e776569676874")
 
 // "blk.22.ffn_gate_inp.weight"
-global.rodata.def @k14 = bytes("626c6b2e32322e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k25 = bytes("626c6b2e32322e66666e5f676174655f696e702e776569676874")
+
+// "blk.23.attn_output.weight"
+global.rodata.def @k26 = bytes("626c6b2e32332e6174746e5f6f75747075742e776569676874")
 
 // "blk.23.ffn_gate_inp.weight"
-global.rodata.def @k15 = bytes("626c6b2e32332e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k27 = bytes("626c6b2e32332e66666e5f676174655f696e702e776569676874")
+
+// "blk.24.attn_output.weight"
+global.rodata.def @k28 = bytes("626c6b2e32342e6174746e5f6f75747075742e776569676874")
 
 // "blk.24.ffn_gate_inp.weight"
-global.rodata.def @k16 = bytes("626c6b2e32342e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k29 = bytes("626c6b2e32342e66666e5f676174655f696e702e776569676874")
 
 // "blk.25.ffn_gate_inp.weight"
-global.rodata.def @k17 = bytes("626c6b2e32352e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k30 = bytes("626c6b2e32352e66666e5f676174655f696e702e776569676874")
+
+// "blk.26.attn_output.weight"
+global.rodata.def @k31 = bytes("626c6b2e32362e6174746e5f6f75747075742e776569676874")
 
 // "blk.26.ffn_gate_inp.weight"
-global.rodata.def @k18 = bytes("626c6b2e32362e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k32 = bytes("626c6b2e32362e66666e5f676174655f696e702e776569676874")
+
+// "blk.27.attn_output.weight"
+global.rodata.def @k33 = bytes("626c6b2e32372e6174746e5f6f75747075742e776569676874")
 
 // "blk.27.ffn_gate_inp.weight"
-global.rodata.def @k19 = bytes("626c6b2e32372e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k34 = bytes("626c6b2e32372e66666e5f676174655f696e702e776569676874")
+
+// "blk.28.attn_output.weight"
+global.rodata.def @k35 = bytes("626c6b2e32382e6174746e5f6f75747075742e776569676874")
 
 // "blk.28.ffn_gate_inp.weight"
-global.rodata.def @k20 = bytes("626c6b2e32382e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k36 = bytes("626c6b2e32382e66666e5f676174655f696e702e776569676874")
 
 // "blk.29.ffn_gate_inp.weight"
-global.rodata.def @k21 = bytes("626c6b2e32392e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k37 = bytes("626c6b2e32392e66666e5f676174655f696e702e776569676874")
+
+// "blk.3.attn_output.weight"
+global.rodata.def @k38 = bytes("626c6b2e332e6174746e5f6f75747075742e776569676874")
 
 // "blk.3.ffn_gate_inp.weight"
-global.rodata.def @k22 = bytes("626c6b2e332e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k39 = bytes("626c6b2e332e66666e5f676174655f696e702e776569676874")
+
+// "blk.30.attn_output.weight"
+global.rodata.def @k40 = bytes("626c6b2e33302e6174746e5f6f75747075742e776569676874")
 
 // "blk.30.ffn_gate_inp.weight"
-global.rodata.def @k23 = bytes("626c6b2e33302e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k41 = bytes("626c6b2e33302e66666e5f676174655f696e702e776569676874")
+
+// "blk.31.attn_output.weight"
+global.rodata.def @k42 = bytes("626c6b2e33312e6174746e5f6f75747075742e776569676874")
 
 // "blk.31.ffn_gate_inp.weight"
-global.rodata.def @k24 = bytes("626c6b2e33312e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k43 = bytes("626c6b2e33312e66666e5f676174655f696e702e776569676874")
+
+// "blk.32.attn_output.weight"
+global.rodata.def @k44 = bytes("626c6b2e33322e6174746e5f6f75747075742e776569676874")
 
 // "blk.32.ffn_gate_inp.weight"
-global.rodata.def @k25 = bytes("626c6b2e33322e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k45 = bytes("626c6b2e33322e66666e5f676174655f696e702e776569676874")
 
 // "blk.33.ffn_gate_inp.weight"
-global.rodata.def @k26 = bytes("626c6b2e33332e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k46 = bytes("626c6b2e33332e66666e5f676174655f696e702e776569676874")
+
+// "blk.34.attn_output.weight"
+global.rodata.def @k47 = bytes("626c6b2e33342e6174746e5f6f75747075742e776569676874")
 
 // "blk.34.ffn_gate_inp.weight"
-global.rodata.def @k27 = bytes("626c6b2e33342e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k48 = bytes("626c6b2e33342e66666e5f676174655f696e702e776569676874")
+
+// "blk.35.attn_output.weight"
+global.rodata.def @k49 = bytes("626c6b2e33352e6174746e5f6f75747075742e776569676874")
 
 // "blk.35.ffn_gate_inp.weight"
-global.rodata.def @k28 = bytes("626c6b2e33352e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k50 = bytes("626c6b2e33352e66666e5f676174655f696e702e776569676874")
+
+// "blk.36.attn_output.weight"
+global.rodata.def @k51 = bytes("626c6b2e33362e6174746e5f6f75747075742e776569676874")
 
 // "blk.36.ffn_gate_inp.weight"
-global.rodata.def @k29 = bytes("626c6b2e33362e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k52 = bytes("626c6b2e33362e66666e5f676174655f696e702e776569676874")
 
 // "blk.37.ffn_gate_inp.weight"
-global.rodata.def @k30 = bytes("626c6b2e33372e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k53 = bytes("626c6b2e33372e66666e5f676174655f696e702e776569676874")
+
+// "blk.38.attn_output.weight"
+global.rodata.def @k54 = bytes("626c6b2e33382e6174746e5f6f75747075742e776569676874")
 
 // "blk.38.ffn_gate_inp.weight"
-global.rodata.def @k31 = bytes("626c6b2e33382e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k55 = bytes("626c6b2e33382e66666e5f676174655f696e702e776569676874")
+
+// "blk.39.attn_output.weight"
+global.rodata.def @k56 = bytes("626c6b2e33392e6174746e5f6f75747075742e776569676874")
 
 // "blk.39.ffn_gate_inp.weight"
-global.rodata.def @k32 = bytes("626c6b2e33392e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k57 = bytes("626c6b2e33392e66666e5f676174655f696e702e776569676874")
+
+// "blk.4.attn_output.weight"
+global.rodata.def @k58 = bytes("626c6b2e342e6174746e5f6f75747075742e776569676874")
 
 // "blk.4.ffn_gate_inp.weight"
-global.rodata.def @k33 = bytes("626c6b2e342e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k59 = bytes("626c6b2e342e66666e5f676174655f696e702e776569676874")
+
+// "blk.40.attn_output.weight"
+global.rodata.def @k60 = bytes("626c6b2e34302e6174746e5f6f75747075742e776569676874")
 
 // "blk.40.ffn_gate_inp.weight"
-global.rodata.def @k34 = bytes("626c6b2e34302e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k61 = bytes("626c6b2e34302e66666e5f676174655f696e702e776569676874")
 
 // "blk.41.ffn_gate_inp.weight"
-global.rodata.def @k35 = bytes("626c6b2e34312e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k62 = bytes("626c6b2e34312e66666e5f676174655f696e702e776569676874")
 
 // "blk.42.ffn_gate_inp.weight"
-global.rodata.def @k36 = bytes("626c6b2e34322e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k63 = bytes("626c6b2e34322e66666e5f676174655f696e702e776569676874")
 
 // "blk.5.ffn_gate_inp.weight"
-global.rodata.def @k37 = bytes("626c6b2e352e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k64 = bytes("626c6b2e352e66666e5f676174655f696e702e776569676874")
+
+// "blk.6.attn_output.weight"
+global.rodata.def @k65 = bytes("626c6b2e362e6174746e5f6f75747075742e776569676874")
 
 // "blk.6.ffn_gate_inp.weight"
-global.rodata.def @k38 = bytes("626c6b2e362e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k66 = bytes("626c6b2e362e66666e5f676174655f696e702e776569676874")
+
+// "blk.7.attn_output.weight"
+global.rodata.def @k67 = bytes("626c6b2e372e6174746e5f6f75747075742e776569676874")
 
 // "blk.7.ffn_gate_inp.weight"
-global.rodata.def @k39 = bytes("626c6b2e372e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k68 = bytes("626c6b2e372e66666e5f676174655f696e702e776569676874")
+
+// "blk.8.attn_output.weight"
+global.rodata.def @k69 = bytes("626c6b2e382e6174746e5f6f75747075742e776569676874")
 
 // "blk.8.ffn_gate_inp.weight"
-global.rodata.def @k40 = bytes("626c6b2e382e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k70 = bytes("626c6b2e382e66666e5f676174655f696e702e776569676874")
 
 // "blk.9.ffn_gate_inp.weight"
-global.rodata.def @k41 = bytes("626c6b2e392e66666e5f676174655f696e702e776569676874")
+global.rodata.def @k71 = bytes("626c6b2e392e66666e5f676174655f696e702e776569676874")
 
 func.def @same(%key: buffer, %name: buffer) -> (i1) {
   %a = buffer.length %key
@@ -176,9 +268,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name1 = global.load @k1 : buffer
   %is1 = func.call @same(%key, %name1) : (buffer, buffer) -> (i1)
   %nb1 = scalar.constant 1572864 : i64
-  %nk1 = scalar.constant 0 : i64
-  %ni1 = scalar.constant 4 : i64
-  %no1 = scalar.constant 2 : i64
+  %nk1 = scalar.constant 1 : i64
+  %ni1 = scalar.constant 34 : i64
+  %no1 = scalar.constant 34 : i64
   %blocks_2 = scf.select %is1, %nb1, %blocks_1 : i64
   %kind_2 = scf.select %is1, %nk1, %kind_1 : i64
   %inb_2 = scf.select %is1, %ni1, %inb_1 : i64
@@ -196,9 +288,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name3 = global.load @k3 : buffer
   %is3 = func.call @same(%key, %name3) : (buffer, buffer) -> (i1)
   %nb3 = scalar.constant 1572864 : i64
-  %nk3 = scalar.constant 0 : i64
-  %ni3 = scalar.constant 4 : i64
-  %no3 = scalar.constant 2 : i64
+  %nk3 = scalar.constant 1 : i64
+  %ni3 = scalar.constant 34 : i64
+  %no3 = scalar.constant 34 : i64
   %blocks_4 = scf.select %is3, %nb3, %blocks_3 : i64
   %kind_4 = scf.select %is3, %nk3, %kind_3 : i64
   %inb_4 = scf.select %is3, %ni3, %inb_3 : i64
@@ -216,9 +308,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name5 = global.load @k5 : buffer
   %is5 = func.call @same(%key, %name5) : (buffer, buffer) -> (i1)
   %nb5 = scalar.constant 1572864 : i64
-  %nk5 = scalar.constant 0 : i64
-  %ni5 = scalar.constant 4 : i64
-  %no5 = scalar.constant 2 : i64
+  %nk5 = scalar.constant 1 : i64
+  %ni5 = scalar.constant 34 : i64
+  %no5 = scalar.constant 34 : i64
   %blocks_6 = scf.select %is5, %nb5, %blocks_5 : i64
   %kind_6 = scf.select %is5, %nk5, %kind_5 : i64
   %inb_6 = scf.select %is5, %ni5, %inb_5 : i64
@@ -246,9 +338,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name8 = global.load @k8 : buffer
   %is8 = func.call @same(%key, %name8) : (buffer, buffer) -> (i1)
   %nb8 = scalar.constant 1572864 : i64
-  %nk8 = scalar.constant 0 : i64
-  %ni8 = scalar.constant 4 : i64
-  %no8 = scalar.constant 2 : i64
+  %nk8 = scalar.constant 1 : i64
+  %ni8 = scalar.constant 34 : i64
+  %no8 = scalar.constant 34 : i64
   %blocks_9 = scf.select %is8, %nb8, %blocks_8 : i64
   %kind_9 = scf.select %is8, %nk8, %kind_8 : i64
   %inb_9 = scf.select %is8, %ni8, %inb_8 : i64
@@ -266,9 +358,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name10 = global.load @k10 : buffer
   %is10 = func.call @same(%key, %name10) : (buffer, buffer) -> (i1)
   %nb10 = scalar.constant 1572864 : i64
-  %nk10 = scalar.constant 0 : i64
-  %ni10 = scalar.constant 4 : i64
-  %no10 = scalar.constant 2 : i64
+  %nk10 = scalar.constant 1 : i64
+  %ni10 = scalar.constant 34 : i64
+  %no10 = scalar.constant 34 : i64
   %blocks_11 = scf.select %is10, %nb10, %blocks_10 : i64
   %kind_11 = scf.select %is10, %nk10, %kind_10 : i64
   %inb_11 = scf.select %is10, %ni10, %inb_10 : i64
@@ -286,9 +378,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name12 = global.load @k12 : buffer
   %is12 = func.call @same(%key, %name12) : (buffer, buffer) -> (i1)
   %nb12 = scalar.constant 1572864 : i64
-  %nk12 = scalar.constant 0 : i64
-  %ni12 = scalar.constant 4 : i64
-  %no12 = scalar.constant 2 : i64
+  %nk12 = scalar.constant 1 : i64
+  %ni12 = scalar.constant 34 : i64
+  %no12 = scalar.constant 34 : i64
   %blocks_13 = scf.select %is12, %nb12, %blocks_12 : i64
   %kind_13 = scf.select %is12, %nk12, %kind_12 : i64
   %inb_13 = scf.select %is12, %ni12, %inb_12 : i64
@@ -316,9 +408,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name15 = global.load @k15 : buffer
   %is15 = func.call @same(%key, %name15) : (buffer, buffer) -> (i1)
   %nb15 = scalar.constant 1572864 : i64
-  %nk15 = scalar.constant 0 : i64
-  %ni15 = scalar.constant 4 : i64
-  %no15 = scalar.constant 2 : i64
+  %nk15 = scalar.constant 1 : i64
+  %ni15 = scalar.constant 34 : i64
+  %no15 = scalar.constant 34 : i64
   %blocks_16 = scf.select %is15, %nb15, %blocks_15 : i64
   %kind_16 = scf.select %is15, %nk15, %kind_15 : i64
   %inb_16 = scf.select %is15, %ni15, %inb_15 : i64
@@ -336,9 +428,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name17 = global.load @k17 : buffer
   %is17 = func.call @same(%key, %name17) : (buffer, buffer) -> (i1)
   %nb17 = scalar.constant 1572864 : i64
-  %nk17 = scalar.constant 0 : i64
-  %ni17 = scalar.constant 4 : i64
-  %no17 = scalar.constant 2 : i64
+  %nk17 = scalar.constant 1 : i64
+  %ni17 = scalar.constant 34 : i64
+  %no17 = scalar.constant 34 : i64
   %blocks_18 = scf.select %is17, %nb17, %blocks_17 : i64
   %kind_18 = scf.select %is17, %nk17, %kind_17 : i64
   %inb_18 = scf.select %is17, %ni17, %inb_17 : i64
@@ -356,9 +448,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name19 = global.load @k19 : buffer
   %is19 = func.call @same(%key, %name19) : (buffer, buffer) -> (i1)
   %nb19 = scalar.constant 1572864 : i64
-  %nk19 = scalar.constant 0 : i64
-  %ni19 = scalar.constant 4 : i64
-  %no19 = scalar.constant 2 : i64
+  %nk19 = scalar.constant 1 : i64
+  %ni19 = scalar.constant 34 : i64
+  %no19 = scalar.constant 34 : i64
   %blocks_20 = scf.select %is19, %nb19, %blocks_19 : i64
   %kind_20 = scf.select %is19, %nk19, %kind_19 : i64
   %inb_20 = scf.select %is19, %ni19, %inb_19 : i64
@@ -376,9 +468,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name21 = global.load @k21 : buffer
   %is21 = func.call @same(%key, %name21) : (buffer, buffer) -> (i1)
   %nb21 = scalar.constant 1572864 : i64
-  %nk21 = scalar.constant 0 : i64
-  %ni21 = scalar.constant 4 : i64
-  %no21 = scalar.constant 2 : i64
+  %nk21 = scalar.constant 1 : i64
+  %ni21 = scalar.constant 34 : i64
+  %no21 = scalar.constant 34 : i64
   %blocks_22 = scf.select %is21, %nb21, %blocks_21 : i64
   %kind_22 = scf.select %is21, %nk21, %kind_21 : i64
   %inb_22 = scf.select %is21, %ni21, %inb_21 : i64
@@ -406,9 +498,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name24 = global.load @k24 : buffer
   %is24 = func.call @same(%key, %name24) : (buffer, buffer) -> (i1)
   %nb24 = scalar.constant 1572864 : i64
-  %nk24 = scalar.constant 0 : i64
-  %ni24 = scalar.constant 4 : i64
-  %no24 = scalar.constant 2 : i64
+  %nk24 = scalar.constant 1 : i64
+  %ni24 = scalar.constant 34 : i64
+  %no24 = scalar.constant 34 : i64
   %blocks_25 = scf.select %is24, %nb24, %blocks_24 : i64
   %kind_25 = scf.select %is24, %nk24, %kind_24 : i64
   %inb_25 = scf.select %is24, %ni24, %inb_24 : i64
@@ -426,9 +518,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name26 = global.load @k26 : buffer
   %is26 = func.call @same(%key, %name26) : (buffer, buffer) -> (i1)
   %nb26 = scalar.constant 1572864 : i64
-  %nk26 = scalar.constant 0 : i64
-  %ni26 = scalar.constant 4 : i64
-  %no26 = scalar.constant 2 : i64
+  %nk26 = scalar.constant 1 : i64
+  %ni26 = scalar.constant 34 : i64
+  %no26 = scalar.constant 34 : i64
   %blocks_27 = scf.select %is26, %nb26, %blocks_26 : i64
   %kind_27 = scf.select %is26, %nk26, %kind_26 : i64
   %inb_27 = scf.select %is26, %ni26, %inb_26 : i64
@@ -446,9 +538,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name28 = global.load @k28 : buffer
   %is28 = func.call @same(%key, %name28) : (buffer, buffer) -> (i1)
   %nb28 = scalar.constant 1572864 : i64
-  %nk28 = scalar.constant 0 : i64
-  %ni28 = scalar.constant 4 : i64
-  %no28 = scalar.constant 2 : i64
+  %nk28 = scalar.constant 1 : i64
+  %ni28 = scalar.constant 34 : i64
+  %no28 = scalar.constant 34 : i64
   %blocks_29 = scf.select %is28, %nb28, %blocks_28 : i64
   %kind_29 = scf.select %is28, %nk28, %kind_28 : i64
   %inb_29 = scf.select %is28, %ni28, %inb_28 : i64
@@ -476,9 +568,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name31 = global.load @k31 : buffer
   %is31 = func.call @same(%key, %name31) : (buffer, buffer) -> (i1)
   %nb31 = scalar.constant 1572864 : i64
-  %nk31 = scalar.constant 0 : i64
-  %ni31 = scalar.constant 4 : i64
-  %no31 = scalar.constant 2 : i64
+  %nk31 = scalar.constant 1 : i64
+  %ni31 = scalar.constant 34 : i64
+  %no31 = scalar.constant 34 : i64
   %blocks_32 = scf.select %is31, %nb31, %blocks_31 : i64
   %kind_32 = scf.select %is31, %nk31, %kind_31 : i64
   %inb_32 = scf.select %is31, %ni31, %inb_31 : i64
@@ -496,9 +588,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name33 = global.load @k33 : buffer
   %is33 = func.call @same(%key, %name33) : (buffer, buffer) -> (i1)
   %nb33 = scalar.constant 1572864 : i64
-  %nk33 = scalar.constant 0 : i64
-  %ni33 = scalar.constant 4 : i64
-  %no33 = scalar.constant 2 : i64
+  %nk33 = scalar.constant 1 : i64
+  %ni33 = scalar.constant 34 : i64
+  %no33 = scalar.constant 34 : i64
   %blocks_34 = scf.select %is33, %nb33, %blocks_33 : i64
   %kind_34 = scf.select %is33, %nk33, %kind_33 : i64
   %inb_34 = scf.select %is33, %ni33, %inb_33 : i64
@@ -516,9 +608,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name35 = global.load @k35 : buffer
   %is35 = func.call @same(%key, %name35) : (buffer, buffer) -> (i1)
   %nb35 = scalar.constant 1572864 : i64
-  %nk35 = scalar.constant 0 : i64
-  %ni35 = scalar.constant 4 : i64
-  %no35 = scalar.constant 2 : i64
+  %nk35 = scalar.constant 1 : i64
+  %ni35 = scalar.constant 34 : i64
+  %no35 = scalar.constant 34 : i64
   %blocks_36 = scf.select %is35, %nb35, %blocks_35 : i64
   %kind_36 = scf.select %is35, %nk35, %kind_35 : i64
   %inb_36 = scf.select %is35, %ni35, %inb_35 : i64
@@ -546,9 +638,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name38 = global.load @k38 : buffer
   %is38 = func.call @same(%key, %name38) : (buffer, buffer) -> (i1)
   %nb38 = scalar.constant 1572864 : i64
-  %nk38 = scalar.constant 0 : i64
-  %ni38 = scalar.constant 4 : i64
-  %no38 = scalar.constant 2 : i64
+  %nk38 = scalar.constant 1 : i64
+  %ni38 = scalar.constant 34 : i64
+  %no38 = scalar.constant 34 : i64
   %blocks_39 = scf.select %is38, %nb38, %blocks_38 : i64
   %kind_39 = scf.select %is38, %nk38, %kind_38 : i64
   %inb_39 = scf.select %is38, %ni38, %inb_38 : i64
@@ -566,9 +658,9 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %name40 = global.load @k40 : buffer
   %is40 = func.call @same(%key, %name40) : (buffer, buffer) -> (i1)
   %nb40 = scalar.constant 1572864 : i64
-  %nk40 = scalar.constant 0 : i64
-  %ni40 = scalar.constant 4 : i64
-  %no40 = scalar.constant 2 : i64
+  %nk40 = scalar.constant 1 : i64
+  %ni40 = scalar.constant 34 : i64
+  %no40 = scalar.constant 34 : i64
   %blocks_41 = scf.select %is40, %nb40, %blocks_40 : i64
   %kind_41 = scf.select %is40, %nk40, %kind_40 : i64
   %inb_41 = scf.select %is40, %ni40, %inb_40 : i64
@@ -583,25 +675,335 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
   %kind_42 = scf.select %is41, %nk41, %kind_41 : i64
   %inb_42 = scf.select %is41, %ni41, %inb_41 : i64
   %outb_42 = scf.select %is41, %no41, %outb_41 : i64
-  %found = scalar.cmpi ne, %blocks_42, %zero : i64
+  %name42 = global.load @k42 : buffer
+  %is42 = func.call @same(%key, %name42) : (buffer, buffer) -> (i1)
+  %nb42 = scalar.constant 1572864 : i64
+  %nk42 = scalar.constant 1 : i64
+  %ni42 = scalar.constant 34 : i64
+  %no42 = scalar.constant 34 : i64
+  %blocks_43 = scf.select %is42, %nb42, %blocks_42 : i64
+  %kind_43 = scf.select %is42, %nk42, %kind_42 : i64
+  %inb_43 = scf.select %is42, %ni42, %inb_42 : i64
+  %outb_43 = scf.select %is42, %no42, %outb_42 : i64
+  %name43 = global.load @k43 : buffer
+  %is43 = func.call @same(%key, %name43) : (buffer, buffer) -> (i1)
+  %nb43 = scalar.constant 1572864 : i64
+  %nk43 = scalar.constant 0 : i64
+  %ni43 = scalar.constant 4 : i64
+  %no43 = scalar.constant 2 : i64
+  %blocks_44 = scf.select %is43, %nb43, %blocks_43 : i64
+  %kind_44 = scf.select %is43, %nk43, %kind_43 : i64
+  %inb_44 = scf.select %is43, %ni43, %inb_43 : i64
+  %outb_44 = scf.select %is43, %no43, %outb_43 : i64
+  %name44 = global.load @k44 : buffer
+  %is44 = func.call @same(%key, %name44) : (buffer, buffer) -> (i1)
+  %nb44 = scalar.constant 1572864 : i64
+  %nk44 = scalar.constant 1 : i64
+  %ni44 = scalar.constant 34 : i64
+  %no44 = scalar.constant 34 : i64
+  %blocks_45 = scf.select %is44, %nb44, %blocks_44 : i64
+  %kind_45 = scf.select %is44, %nk44, %kind_44 : i64
+  %inb_45 = scf.select %is44, %ni44, %inb_44 : i64
+  %outb_45 = scf.select %is44, %no44, %outb_44 : i64
+  %name45 = global.load @k45 : buffer
+  %is45 = func.call @same(%key, %name45) : (buffer, buffer) -> (i1)
+  %nb45 = scalar.constant 1572864 : i64
+  %nk45 = scalar.constant 0 : i64
+  %ni45 = scalar.constant 4 : i64
+  %no45 = scalar.constant 2 : i64
+  %blocks_46 = scf.select %is45, %nb45, %blocks_45 : i64
+  %kind_46 = scf.select %is45, %nk45, %kind_45 : i64
+  %inb_46 = scf.select %is45, %ni45, %inb_45 : i64
+  %outb_46 = scf.select %is45, %no45, %outb_45 : i64
+  %name46 = global.load @k46 : buffer
+  %is46 = func.call @same(%key, %name46) : (buffer, buffer) -> (i1)
+  %nb46 = scalar.constant 1572864 : i64
+  %nk46 = scalar.constant 0 : i64
+  %ni46 = scalar.constant 4 : i64
+  %no46 = scalar.constant 2 : i64
+  %blocks_47 = scf.select %is46, %nb46, %blocks_46 : i64
+  %kind_47 = scf.select %is46, %nk46, %kind_46 : i64
+  %inb_47 = scf.select %is46, %ni46, %inb_46 : i64
+  %outb_47 = scf.select %is46, %no46, %outb_46 : i64
+  %name47 = global.load @k47 : buffer
+  %is47 = func.call @same(%key, %name47) : (buffer, buffer) -> (i1)
+  %nb47 = scalar.constant 1572864 : i64
+  %nk47 = scalar.constant 1 : i64
+  %ni47 = scalar.constant 34 : i64
+  %no47 = scalar.constant 34 : i64
+  %blocks_48 = scf.select %is47, %nb47, %blocks_47 : i64
+  %kind_48 = scf.select %is47, %nk47, %kind_47 : i64
+  %inb_48 = scf.select %is47, %ni47, %inb_47 : i64
+  %outb_48 = scf.select %is47, %no47, %outb_47 : i64
+  %name48 = global.load @k48 : buffer
+  %is48 = func.call @same(%key, %name48) : (buffer, buffer) -> (i1)
+  %nb48 = scalar.constant 1572864 : i64
+  %nk48 = scalar.constant 0 : i64
+  %ni48 = scalar.constant 4 : i64
+  %no48 = scalar.constant 2 : i64
+  %blocks_49 = scf.select %is48, %nb48, %blocks_48 : i64
+  %kind_49 = scf.select %is48, %nk48, %kind_48 : i64
+  %inb_49 = scf.select %is48, %ni48, %inb_48 : i64
+  %outb_49 = scf.select %is48, %no48, %outb_48 : i64
+  %name49 = global.load @k49 : buffer
+  %is49 = func.call @same(%key, %name49) : (buffer, buffer) -> (i1)
+  %nb49 = scalar.constant 1572864 : i64
+  %nk49 = scalar.constant 1 : i64
+  %ni49 = scalar.constant 34 : i64
+  %no49 = scalar.constant 34 : i64
+  %blocks_50 = scf.select %is49, %nb49, %blocks_49 : i64
+  %kind_50 = scf.select %is49, %nk49, %kind_49 : i64
+  %inb_50 = scf.select %is49, %ni49, %inb_49 : i64
+  %outb_50 = scf.select %is49, %no49, %outb_49 : i64
+  %name50 = global.load @k50 : buffer
+  %is50 = func.call @same(%key, %name50) : (buffer, buffer) -> (i1)
+  %nb50 = scalar.constant 1572864 : i64
+  %nk50 = scalar.constant 0 : i64
+  %ni50 = scalar.constant 4 : i64
+  %no50 = scalar.constant 2 : i64
+  %blocks_51 = scf.select %is50, %nb50, %blocks_50 : i64
+  %kind_51 = scf.select %is50, %nk50, %kind_50 : i64
+  %inb_51 = scf.select %is50, %ni50, %inb_50 : i64
+  %outb_51 = scf.select %is50, %no50, %outb_50 : i64
+  %name51 = global.load @k51 : buffer
+  %is51 = func.call @same(%key, %name51) : (buffer, buffer) -> (i1)
+  %nb51 = scalar.constant 1572864 : i64
+  %nk51 = scalar.constant 1 : i64
+  %ni51 = scalar.constant 34 : i64
+  %no51 = scalar.constant 34 : i64
+  %blocks_52 = scf.select %is51, %nb51, %blocks_51 : i64
+  %kind_52 = scf.select %is51, %nk51, %kind_51 : i64
+  %inb_52 = scf.select %is51, %ni51, %inb_51 : i64
+  %outb_52 = scf.select %is51, %no51, %outb_51 : i64
+  %name52 = global.load @k52 : buffer
+  %is52 = func.call @same(%key, %name52) : (buffer, buffer) -> (i1)
+  %nb52 = scalar.constant 1572864 : i64
+  %nk52 = scalar.constant 0 : i64
+  %ni52 = scalar.constant 4 : i64
+  %no52 = scalar.constant 2 : i64
+  %blocks_53 = scf.select %is52, %nb52, %blocks_52 : i64
+  %kind_53 = scf.select %is52, %nk52, %kind_52 : i64
+  %inb_53 = scf.select %is52, %ni52, %inb_52 : i64
+  %outb_53 = scf.select %is52, %no52, %outb_52 : i64
+  %name53 = global.load @k53 : buffer
+  %is53 = func.call @same(%key, %name53) : (buffer, buffer) -> (i1)
+  %nb53 = scalar.constant 1572864 : i64
+  %nk53 = scalar.constant 0 : i64
+  %ni53 = scalar.constant 4 : i64
+  %no53 = scalar.constant 2 : i64
+  %blocks_54 = scf.select %is53, %nb53, %blocks_53 : i64
+  %kind_54 = scf.select %is53, %nk53, %kind_53 : i64
+  %inb_54 = scf.select %is53, %ni53, %inb_53 : i64
+  %outb_54 = scf.select %is53, %no53, %outb_53 : i64
+  %name54 = global.load @k54 : buffer
+  %is54 = func.call @same(%key, %name54) : (buffer, buffer) -> (i1)
+  %nb54 = scalar.constant 1572864 : i64
+  %nk54 = scalar.constant 1 : i64
+  %ni54 = scalar.constant 34 : i64
+  %no54 = scalar.constant 34 : i64
+  %blocks_55 = scf.select %is54, %nb54, %blocks_54 : i64
+  %kind_55 = scf.select %is54, %nk54, %kind_54 : i64
+  %inb_55 = scf.select %is54, %ni54, %inb_54 : i64
+  %outb_55 = scf.select %is54, %no54, %outb_54 : i64
+  %name55 = global.load @k55 : buffer
+  %is55 = func.call @same(%key, %name55) : (buffer, buffer) -> (i1)
+  %nb55 = scalar.constant 1572864 : i64
+  %nk55 = scalar.constant 0 : i64
+  %ni55 = scalar.constant 4 : i64
+  %no55 = scalar.constant 2 : i64
+  %blocks_56 = scf.select %is55, %nb55, %blocks_55 : i64
+  %kind_56 = scf.select %is55, %nk55, %kind_55 : i64
+  %inb_56 = scf.select %is55, %ni55, %inb_55 : i64
+  %outb_56 = scf.select %is55, %no55, %outb_55 : i64
+  %name56 = global.load @k56 : buffer
+  %is56 = func.call @same(%key, %name56) : (buffer, buffer) -> (i1)
+  %nb56 = scalar.constant 1572864 : i64
+  %nk56 = scalar.constant 1 : i64
+  %ni56 = scalar.constant 34 : i64
+  %no56 = scalar.constant 34 : i64
+  %blocks_57 = scf.select %is56, %nb56, %blocks_56 : i64
+  %kind_57 = scf.select %is56, %nk56, %kind_56 : i64
+  %inb_57 = scf.select %is56, %ni56, %inb_56 : i64
+  %outb_57 = scf.select %is56, %no56, %outb_56 : i64
+  %name57 = global.load @k57 : buffer
+  %is57 = func.call @same(%key, %name57) : (buffer, buffer) -> (i1)
+  %nb57 = scalar.constant 1572864 : i64
+  %nk57 = scalar.constant 0 : i64
+  %ni57 = scalar.constant 4 : i64
+  %no57 = scalar.constant 2 : i64
+  %blocks_58 = scf.select %is57, %nb57, %blocks_57 : i64
+  %kind_58 = scf.select %is57, %nk57, %kind_57 : i64
+  %inb_58 = scf.select %is57, %ni57, %inb_57 : i64
+  %outb_58 = scf.select %is57, %no57, %outb_57 : i64
+  %name58 = global.load @k58 : buffer
+  %is58 = func.call @same(%key, %name58) : (buffer, buffer) -> (i1)
+  %nb58 = scalar.constant 1572864 : i64
+  %nk58 = scalar.constant 1 : i64
+  %ni58 = scalar.constant 34 : i64
+  %no58 = scalar.constant 34 : i64
+  %blocks_59 = scf.select %is58, %nb58, %blocks_58 : i64
+  %kind_59 = scf.select %is58, %nk58, %kind_58 : i64
+  %inb_59 = scf.select %is58, %ni58, %inb_58 : i64
+  %outb_59 = scf.select %is58, %no58, %outb_58 : i64
+  %name59 = global.load @k59 : buffer
+  %is59 = func.call @same(%key, %name59) : (buffer, buffer) -> (i1)
+  %nb59 = scalar.constant 1572864 : i64
+  %nk59 = scalar.constant 0 : i64
+  %ni59 = scalar.constant 4 : i64
+  %no59 = scalar.constant 2 : i64
+  %blocks_60 = scf.select %is59, %nb59, %blocks_59 : i64
+  %kind_60 = scf.select %is59, %nk59, %kind_59 : i64
+  %inb_60 = scf.select %is59, %ni59, %inb_59 : i64
+  %outb_60 = scf.select %is59, %no59, %outb_59 : i64
+  %name60 = global.load @k60 : buffer
+  %is60 = func.call @same(%key, %name60) : (buffer, buffer) -> (i1)
+  %nb60 = scalar.constant 1572864 : i64
+  %nk60 = scalar.constant 1 : i64
+  %ni60 = scalar.constant 34 : i64
+  %no60 = scalar.constant 34 : i64
+  %blocks_61 = scf.select %is60, %nb60, %blocks_60 : i64
+  %kind_61 = scf.select %is60, %nk60, %kind_60 : i64
+  %inb_61 = scf.select %is60, %ni60, %inb_60 : i64
+  %outb_61 = scf.select %is60, %no60, %outb_60 : i64
+  %name61 = global.load @k61 : buffer
+  %is61 = func.call @same(%key, %name61) : (buffer, buffer) -> (i1)
+  %nb61 = scalar.constant 1572864 : i64
+  %nk61 = scalar.constant 0 : i64
+  %ni61 = scalar.constant 4 : i64
+  %no61 = scalar.constant 2 : i64
+  %blocks_62 = scf.select %is61, %nb61, %blocks_61 : i64
+  %kind_62 = scf.select %is61, %nk61, %kind_61 : i64
+  %inb_62 = scf.select %is61, %ni61, %inb_61 : i64
+  %outb_62 = scf.select %is61, %no61, %outb_61 : i64
+  %name62 = global.load @k62 : buffer
+  %is62 = func.call @same(%key, %name62) : (buffer, buffer) -> (i1)
+  %nb62 = scalar.constant 1572864 : i64
+  %nk62 = scalar.constant 0 : i64
+  %ni62 = scalar.constant 4 : i64
+  %no62 = scalar.constant 2 : i64
+  %blocks_63 = scf.select %is62, %nb62, %blocks_62 : i64
+  %kind_63 = scf.select %is62, %nk62, %kind_62 : i64
+  %inb_63 = scf.select %is62, %ni62, %inb_62 : i64
+  %outb_63 = scf.select %is62, %no62, %outb_62 : i64
+  %name63 = global.load @k63 : buffer
+  %is63 = func.call @same(%key, %name63) : (buffer, buffer) -> (i1)
+  %nb63 = scalar.constant 1572864 : i64
+  %nk63 = scalar.constant 0 : i64
+  %ni63 = scalar.constant 4 : i64
+  %no63 = scalar.constant 2 : i64
+  %blocks_64 = scf.select %is63, %nb63, %blocks_63 : i64
+  %kind_64 = scf.select %is63, %nk63, %kind_63 : i64
+  %inb_64 = scf.select %is63, %ni63, %inb_63 : i64
+  %outb_64 = scf.select %is63, %no63, %outb_63 : i64
+  %name64 = global.load @k64 : buffer
+  %is64 = func.call @same(%key, %name64) : (buffer, buffer) -> (i1)
+  %nb64 = scalar.constant 1572864 : i64
+  %nk64 = scalar.constant 0 : i64
+  %ni64 = scalar.constant 4 : i64
+  %no64 = scalar.constant 2 : i64
+  %blocks_65 = scf.select %is64, %nb64, %blocks_64 : i64
+  %kind_65 = scf.select %is64, %nk64, %kind_64 : i64
+  %inb_65 = scf.select %is64, %ni64, %inb_64 : i64
+  %outb_65 = scf.select %is64, %no64, %outb_64 : i64
+  %name65 = global.load @k65 : buffer
+  %is65 = func.call @same(%key, %name65) : (buffer, buffer) -> (i1)
+  %nb65 = scalar.constant 1572864 : i64
+  %nk65 = scalar.constant 1 : i64
+  %ni65 = scalar.constant 34 : i64
+  %no65 = scalar.constant 34 : i64
+  %blocks_66 = scf.select %is65, %nb65, %blocks_65 : i64
+  %kind_66 = scf.select %is65, %nk65, %kind_65 : i64
+  %inb_66 = scf.select %is65, %ni65, %inb_65 : i64
+  %outb_66 = scf.select %is65, %no65, %outb_65 : i64
+  %name66 = global.load @k66 : buffer
+  %is66 = func.call @same(%key, %name66) : (buffer, buffer) -> (i1)
+  %nb66 = scalar.constant 1572864 : i64
+  %nk66 = scalar.constant 0 : i64
+  %ni66 = scalar.constant 4 : i64
+  %no66 = scalar.constant 2 : i64
+  %blocks_67 = scf.select %is66, %nb66, %blocks_66 : i64
+  %kind_67 = scf.select %is66, %nk66, %kind_66 : i64
+  %inb_67 = scf.select %is66, %ni66, %inb_66 : i64
+  %outb_67 = scf.select %is66, %no66, %outb_66 : i64
+  %name67 = global.load @k67 : buffer
+  %is67 = func.call @same(%key, %name67) : (buffer, buffer) -> (i1)
+  %nb67 = scalar.constant 1572864 : i64
+  %nk67 = scalar.constant 1 : i64
+  %ni67 = scalar.constant 34 : i64
+  %no67 = scalar.constant 34 : i64
+  %blocks_68 = scf.select %is67, %nb67, %blocks_67 : i64
+  %kind_68 = scf.select %is67, %nk67, %kind_67 : i64
+  %inb_68 = scf.select %is67, %ni67, %inb_67 : i64
+  %outb_68 = scf.select %is67, %no67, %outb_67 : i64
+  %name68 = global.load @k68 : buffer
+  %is68 = func.call @same(%key, %name68) : (buffer, buffer) -> (i1)
+  %nb68 = scalar.constant 1572864 : i64
+  %nk68 = scalar.constant 0 : i64
+  %ni68 = scalar.constant 4 : i64
+  %no68 = scalar.constant 2 : i64
+  %blocks_69 = scf.select %is68, %nb68, %blocks_68 : i64
+  %kind_69 = scf.select %is68, %nk68, %kind_68 : i64
+  %inb_69 = scf.select %is68, %ni68, %inb_68 : i64
+  %outb_69 = scf.select %is68, %no68, %outb_68 : i64
+  %name69 = global.load @k69 : buffer
+  %is69 = func.call @same(%key, %name69) : (buffer, buffer) -> (i1)
+  %nb69 = scalar.constant 1572864 : i64
+  %nk69 = scalar.constant 1 : i64
+  %ni69 = scalar.constant 34 : i64
+  %no69 = scalar.constant 34 : i64
+  %blocks_70 = scf.select %is69, %nb69, %blocks_69 : i64
+  %kind_70 = scf.select %is69, %nk69, %kind_69 : i64
+  %inb_70 = scf.select %is69, %ni69, %inb_69 : i64
+  %outb_70 = scf.select %is69, %no69, %outb_69 : i64
+  %name70 = global.load @k70 : buffer
+  %is70 = func.call @same(%key, %name70) : (buffer, buffer) -> (i1)
+  %nb70 = scalar.constant 1572864 : i64
+  %nk70 = scalar.constant 0 : i64
+  %ni70 = scalar.constant 4 : i64
+  %no70 = scalar.constant 2 : i64
+  %blocks_71 = scf.select %is70, %nb70, %blocks_70 : i64
+  %kind_71 = scf.select %is70, %nk70, %kind_70 : i64
+  %inb_71 = scf.select %is70, %ni70, %inb_70 : i64
+  %outb_71 = scf.select %is70, %no70, %outb_70 : i64
+  %name71 = global.load @k71 : buffer
+  %is71 = func.call @same(%key, %name71) : (buffer, buffer) -> (i1)
+  %nb71 = scalar.constant 1572864 : i64
+  %nk71 = scalar.constant 0 : i64
+  %ni71 = scalar.constant 4 : i64
+  %no71 = scalar.constant 2 : i64
+  %blocks_72 = scf.select %is71, %nb71, %blocks_71 : i64
+  %kind_72 = scf.select %is71, %nk71, %kind_71 : i64
+  %inb_72 = scf.select %is71, %ni71, %inb_71 : i64
+  %outb_72 = scf.select %is71, %no71, %outb_71 : i64
+  %found = scalar.cmpi ne, %blocks_72, %zero : i64
   %bytes = scf.if %found -> (i64) {
     %source = scalar.constant 0 : i32
     %align = scalar.constant 256 : i64
-    %length = scalar.muli %blocks_42, %inb_42 : i64
+    %length = scalar.muli %blocks_72, %inb_72 : i64
     %key_bytes = buffer.length %key
     %key_length = index.cast %key_bytes : offset to i64
     %first = func.call @input(%source, %key, %zero, %key_length, %zero, %length, %align) : (i32, buffer, i64, i64, i64, i64, i64) -> (i64)
     %want0 = scalar.constant 0 : i64
-    %this0 = scalar.cmpi eq, %kind_42, %want0 : i64
+    %this0 = scalar.cmpi eq, %kind_72, %want0 : i64
     scf.if %this0 {
       %root0 = global.load @root0 : buffer
       %stage0 = func.call @stage(%root0, %zero) : (buffer, i64) -> (i32)
       %bk0 = global.load @blocks_key : buffer
       %ik0 = global.load @input_key : buffer
-      func.call @config_i64(%stage0, %bk0, %blocks_42) : (i32, buffer, i64)
+      func.call @config_i64(%stage0, %bk0, %blocks_72) : (i32, buffer, i64)
       func.call @config_i64(%stage0, %ik0, %first) : (i32, buffer, i64)
     }
-    %prepared = scalar.muli %blocks_42, %outb_42 : i64
+    %want1 = scalar.constant 1 : i64
+    %this1 = scalar.cmpi eq, %kind_72, %want1 : i64
+    scf.if %this1 {
+      %root1 = global.load @root1 : buffer
+      %stage1 = func.call @stage(%root1, %zero) : (buffer, i64) -> (i32)
+      %bk1 = global.load @blocks_key : buffer
+      %ik1 = global.load @input_key : buffer
+      func.call @config_i64(%stage1, %bk1, %blocks_72) : (i32, buffer, i64)
+      func.call @config_i64(%stage1, %ik1, %first) : (i32, buffer, i64)
+    }
+    %prepared = scalar.muli %blocks_72, %outb_72 : i64
     scf.yield %prepared : i64
   } else {
     scf.yield %zero : i64

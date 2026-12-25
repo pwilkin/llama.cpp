@@ -178,7 +178,7 @@
   "mtp": 1,
   "planes": 49,
   "index_plane": 42,
-  "staged_at": 50331648,
+  "staged_at": 100663296,
   "engram": {
    "layers": [
     1,
@@ -337,7 +337,7 @@
    "table_bytes": 67320654432
   }
  },
- "prefill_capacity": 4096,
+ "prefill_capacity": 8192,
  "model_id": "hy4.1-flash",
  "draft": {
   "kind": "mtp",
@@ -367,7 +367,8 @@
   },
   "dirty_choices": [
    "mla.projections.matvec_rows",
-   "moe.route.bf16_copy"
+   "moe.route.bf16_copy",
+   "prefill.gemm.xpad"
   ]
  },
  "sdk": {

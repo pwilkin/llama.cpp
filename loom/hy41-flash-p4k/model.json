@@ -77,9 +77,10 @@
       "execution": {
         "rows": 4,
         "context_capacity": 32768,
-        "prefill_capacity": 4096,
+        "prefill_capacity": 8192,
         "max_tokens": 4096,
-        "draft_depth": 3
+        "draft_depth": 3,
+        "max_sessions": 64
       }
     }
   }

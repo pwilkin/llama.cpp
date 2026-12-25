@@ -31,6 +31,8 @@ PROMPTS_MORE = {"guide": f"{GUIDE}\n\nWhich CMake option turns on the CUDA backe
 # --steady: five texts of each kind, none a prefix of another, for the reading speed of a warm machine
 PROSE = ["build.md", "backend/SYCL.md", "../tools/server/README.md", "autoparser.md", "backend/OPENCL.md"]
 
+STEADY = ("document", "log", "prose", "prose again")
+
 
 def steady_prompt(kind, k):
     at = 1000 + 700 * k
@@ -126,6 +128,14 @@ def draft_counts(url):
     return [float(m[1]) for m in found] if all(found) else None
 
 
+def io_wait():
+    """seconds in which some task of the machine waited for a disk, or None"""
+    try:
+        return int(re.search(r"^some .*total=(\d+)", Path("/proc/pressure/io").read_text(), re.M)[1]) / 1e6
+    except (OSError, TypeError):
+        return None
+
+
 def run(args):
     with urllib.request.urlopen(f"{args.url}/v1/models", timeout=60) as res:
         model = json.load(res)["data"][0]["id"]
@@ -164,13 +174,16 @@ def run(args):
     if args.steady:
         # one short round first: the first measured text finds the chip as warm as the last
         steady = {}
-        for k in range(-1, 5):
-            for kind in ("document", "log", "prose"):
-                row = request(args.url, model, steady_prompt(kind, k % 5) if k >= 0 else "Again. " + steady_prompt(kind, 0), 2, reasoning_effort="none")
-                if k >= 0:
-                    steady.setdefault(kind, []).append([row["prompt_tokens"], row["ttft_s"]])
+        # the prose comes a second time behind another first word: the prefix cache cannot help, but its Engram rows were read from disk before
+        jobs = [(None, "Again. " + steady_prompt(kind, 0)) for kind in STEADY[:3]] + [(kind, steady_prompt(kind, k)) for k in range(5) for kind in STEADY[:3]]
+        jobs += [(STEADY[3], "Once more. " + steady_prompt("prose", k)) for k in range(5)]
+        for kind, prompt in jobs:
+            before = io_wait()
+            row = request(args.url, model, prompt, 2, reasoning_effort="none")
+            if kind:
+                steady.setdefault(kind, []).append([row["prompt_tokens"], row["ttft_s"], None if before is None else io_wait() - before])
         result["steady"] = steady
-        print("steady:", {kind: [round(n / t) for n, t in rows] for kind, rows in steady.items()}, flush=True)
+        print("steady:", {kind: [(n, round(n / t), w) for n, t, w in rows] for kind, rows in steady.items()}, flush=True)
     if args.recall:
         hits = {}
         for kind, prompt, want in recall_jobs(args.recall):
@@ -239,14 +252,15 @@ def report(args):
                 cells.append(fmt(sum(1000 / x for x in rates) / len(rates) if rates else None))
             print(f"| {engine} | {' | '.join(cells)} |")
     if any(r.get("steady") for r in found.values()):
-        kinds = ("document", "log", "prose")
-        print("\nReading speed on a warm machine, five texts of each kind (median, then every one):")
+        kinds = STEADY
+        print("\nReading speed on a warm machine, five texts of each kind (median, then every one, with the seconds the machine waited for a disk from 0.1 s on):")
         print("\n| engine | " + " | ".join(kinds) + " |\n|" + "---|" * (len(kinds) + 1))
         for engine, result in found.items():
             cells = []
             for kind in kinds:
-                rates = [n / t for n, t in result.get("steady", {}).get(kind, [])]
-                cells.append(f"**{sorted(rates)[len(rates) // 2]:.0f}** ({', '.join(f'{x:.0f}' for x in rates)})" if rates else "-")
+                rows = [(n / t, w[0] if w else None) for n, t, *w in result.get("steady", {}).get(kind, [])]
+                rates = sorted(x for x, _ in rows)
+                cells.append(f"**{rates[len(rates) // 2]:.0f}** ({', '.join(f'{x:.0f}' + (f' [{w:.1f} s]' if w and w >= .1 else '') for x, w in rows)})" if rows else "-")
             print(f"| {engine} | {' | '.join(cells)} |")
     if len(found) > 1 and "llama" not in found:
         first, *others = found
