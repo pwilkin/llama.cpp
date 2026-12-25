@@ -268,7 +268,7 @@ run_kernel_test() {
     "$venv/bin/pip" install -q numpy
     local t=${PRESET:-expert} args=()
     if [ "$t" = fuse ]; then
-        args=("$(grep -l '@g_hy_hg_vof_h64(' "$CARD"/variants/*/program/llm.loom | head -1)")
+        args=("$(grep -l '@g_hy_attn_h64_w512_c(' "$CARD"/variants/*/program/llm.loom | head -1)")
     fi
     "$venv/bin/python" "$here/ktest/$t.py" "$here/ktest/$t" "${args[@]}" "$venv/bin" "$WORK/ktest" 2>&1 | tee "$OUT/kernel-test.txt"
 }
