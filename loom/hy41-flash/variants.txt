@@ -2,7 +2,9 @@ now .
 fold variants/f
 foldpad variants/fx
 window variants/w
+decode variants/n
 now-b .
 fold-b variants/f
 foldpad-b variants/fx
 window-b variants/w
+decode-b variants/n
