@@ -13,11 +13,12 @@ work.mkdir(parents=True, exist_ok=True)
 compile_only = "--compile-only" in sys.argv
 rng = np.random.default_rng(3)
 K, N, TILE = 16384, 3072, 128
+RUN = int(re.search(r"%pair = index\.constant (\d+) : index", lib)[1])  # blocks of a row that stay together
 w = np.empty((N, K // 32, 34), np.uint8)
 w[..., 2:] = rng.integers(-127, 128, (N, K // 32, 32), dtype=np.int8).view(np.uint8)
 w[..., :2] = rng.uniform(1e-4, 3e-3, (N, K // 32, 1)).astype(np.float16).view(np.uint8).reshape(N, K // 32, 2)
 np.save(work / "w.npy", w.reshape(-1).view(np.int8))
-np.save(work / "p.npy", w.reshape(N // TILE, TILE, K // 64, 2, 34).transpose(0, 2, 1, 3, 4).reshape(-1).copy().view(np.int8))
+np.save(work / "p.npy", w.reshape(N // TILE, TILE, K // 32 // RUN, RUN, 34).transpose(0, 2, 1, 3, 4).reshape(-1).copy().view(np.int8))
 W = f"tensor<{w.size}xi8>"
 
 
