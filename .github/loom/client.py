@@ -136,6 +136,31 @@ def io_wait():
         return None
 
 
+def together(url, model):
+    """greedy replies of requests that share passes against the same requests alone: [case, [first differing character or -1], replies]"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    doc = " ".join(p for kind in STEADY[:3] for p in [steady_prompt(kind, 0)])
+    text = [f"Question {i}: summarize part {i} of this text.\n\n" + doc[i * 3000:i * 3000 + 700 + 157 * i] for i in range(4)]
+    long = [f"Question {i}: summarize part {i} of this text.\n\n" + doc[i * 6000:i * 6000 + 5000 + 700 * i] for i in range(4)]
+    short = ["Name the capital of Poland.", "What is 17 + 25?", "Name three colours.", "Say hello in French."]
+    cases = {  # prompts, seconds between their starts, reply tokens
+        "2 texts": (text[:2], 0, 24), "4 texts": (text, 0, 24), "4 long texts": (long, 0, 24), "4 short": (short, 0, 24),
+        "same text twice": ([text[0], text[0]], 0, 24), "text joins a reply": ([short[2] + " Then describe each in detail.", text[1]], 1.5, 120),
+        "4 replies together": ([s + " Then explain it in detail." for s in short], 0.8, 160),
+    }
+    out = []
+    for name, (prompts, gap, n) in cases.items():
+        ask = lambda p, i: (time.sleep(gap * i), request(url, model, p, n, reasoning_effort="none")["text"])[1]
+        alone = [ask(p, 0) for p in prompts]
+        with ThreadPoolExecutor(len(prompts)) as pool:
+            both = list(pool.map(ask, prompts, range(len(prompts))))
+        diff = [-1 if a == b else next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b))) for a, b in zip(alone, both)]
+        out.append([name, diff, alone, both])
+        print(f"together: {name}: {diff} {[b[:40] for b in both]}", flush=True)
+    return out
+
+
 def run(args):
     with urllib.request.urlopen(f"{args.url}/v1/models", timeout=60) as res:
         model = json.load(res)["data"][0]["id"]
@@ -184,6 +209,8 @@ def run(args):
                 steady.setdefault(kind, []).append([row["prompt_tokens"], row["ttft_s"], None if before is None else io_wait() - before])
         result["steady"] = steady
         print("steady:", {kind: [(n, round(n / t), w) for n, t, w in rows] for kind, rows in steady.items()}, flush=True)
+    if args.together:
+        result["together"] = together(args.url, model)
     if args.recall:
         hits = {}
         for kind, prompt, want in recall_jobs(args.recall):
@@ -242,6 +269,11 @@ def report(args):
         print(f"\n| engine, lookups answered right | {' | '.join(kinds)} |\n|---|{'---|' * len(kinds)}")
         for engine, result in found.items():
             print(f"| {engine} | {' | '.join(f'{sum(h[2] for h in rows)}/{len(rows)}' for rows in result.get('recall', {}).values())} |")
+    cases = next(([c[0] for c in r["together"]] for r in found.values() if "together" in r), [])
+    if cases:
+        print(f"\n| engine, requests that share passes: first differing character against the same request alone (= : none) | {' | '.join(cases)} |\n|---|{'---|' * len(cases)}")
+        for engine, result in found.items():
+            print(f"| {engine} | {' | '.join(' '.join('=' if d < 0 else str(d) for d in c[1]) for c in result.get('together', []))} |")
     groups = sorted({k.split("-")[0] for r in found.values() for k in r["requests"] if "-" in k})
     if groups:
         print(f"\n| engine, ms per token on the repeat | {' | '.join(groups)} |\n|---|{'---|' * len(groups)}")
@@ -288,6 +320,7 @@ p.add_argument("--only", default=",".join(PROMPTS), help="comma-separated prompt
 p.add_argument("--once", action="store_true", help="send every prompt once: no repeat check")
 p.add_argument("--recall", type=int, default=0, metavar="N", help="also ask N lookups of each kind in the long prompts")
 p.add_argument("--steady", action="store_true", help="also time the reading of fifteen long texts")
+p.add_argument("--together", action="store_true", help="also compare requests that share passes with the same requests alone")
 p.add_argument("--prompts", type=Path, help="a JSON file {name: prompt} to use instead")
 p.add_argument("--bench", action="store_true", help="also send the longer speed prompts")
 p.set_defaults(func=run)

@@ -288,6 +288,7 @@ case $mode in
     card) run_card ;;
     card-variants) run_card_variants ;;
     steady) CLIENT_ARGS="--only capital,sum,document,log,guide --bench --recall 15 --steady"; run_card_variants ;;
+    together) CLIENT_ARGS="--only capital --once --together"; run_card_variants ;;
     profile) profile_card "--only capital,code,polish --once" completion_tokens ;;
     profile-prefill) profile_card "--only document --once --max-tokens 8" prompt_tokens ;;
     timeline) run_timeline ;;

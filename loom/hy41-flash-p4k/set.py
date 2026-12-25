@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Changes execution settings of an installed card. usage: set.py CARD [prefill=N] [sessions=N]
+"""Changes execution settings of an installed card. usage: set.py CARD [prefill=N] [sessions=N] [draft=N]
 prefill: the prefill chunk (the programs must be built for at least N); sessions: most simultaneous conversations (the programs' HY_SESSIONS)"""
 import json
 import sys
 from pathlib import Path
 
-KEYS = {"prefill": "prefill_capacity", "sessions": "max_sessions"}
+KEYS = {"prefill": "prefill_capacity", "sessions": "max_sessions", "draft": "draft_depth"}
 path = Path(sys.argv[1]) / "model.json"
 card = json.loads(path.read_text())
 for setting in sys.argv[2:]:
