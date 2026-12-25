@@ -146,7 +146,7 @@ run_card() {
 # the directory's files replace the ones of the card, and the card's set.py applies the settings
 run_card_variants() {
     local name dir settings failed=
-    CLIENT_ARGS=${CLIENT_ARGS:---only capital,document --bench}
+    CLIENT_ARGS=${CLIENT_ARGS:---only capital,document,log --bench}
     [ -f "$CARD/variants.txt" ] || fail "no variants.txt in $CARD"
     fetch_card
     mv "$WORK/card" "$WORK/card-base"
@@ -177,7 +177,7 @@ profile_card() {
 run_timeline() {
     TIMELINE=1
     SERVE_ARGS+=" --device_profiling_mode=queue-events,dispatch-events,executable-metadata --device_profiling_flush_interval_ms=5"
-    CLIENT_ARGS="--only document --once --max-tokens 8"
+    CLIENT_ARGS="--only document,log --once --max-tokens 8"
     run_card_variants
 }
 

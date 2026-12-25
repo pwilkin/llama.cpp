@@ -18,6 +18,10 @@ PROMPTS = {
     "document": f"{DOC}\n\nHow many boxes does shelf {250 * 7 % 113} hold in record 250? Give the number.",
 }
 
+# other text, close to two full 4096-token chunks: after "document" it finds a warm server but nothing in the prefix cache or on disk pages it has read
+LONG = " ".join(f"On day {i} the ferry carried {i * 37 % 911} passengers and {i * 53 % 89} cars to pier {i % 17}." for i in range(1, 428))
+PROMPTS_MORE = {"log": f"{LONG}\n\nHow many passengers did the ferry carry on day 300? Give the number."}
+
 # longer replies without reasoning, for speed (--bench)
 BENCH = {
     "story": "Write a long story about a lighthouse keeper.",
@@ -89,7 +93,7 @@ def run(args):
     result = {"model": model, "started": time.time(), "first_request_s": time.monotonic() - start, "requests": {}}
 
     errors = []
-    jobs = [(name, PROMPTS[name], args.max_tokens, {}) for name in args.only.split(",")]
+    jobs = [(name, (PROMPTS | PROMPTS_MORE)[name], args.max_tokens, {}) for name in args.only.split(",")]
     if args.bench:
         jobs += [(name, prompt, 256, {"reasoning_effort": "none"}) for name, prompt in BENCH.items()]
     if args.prompts:

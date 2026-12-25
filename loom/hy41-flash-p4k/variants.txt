@@ -1,6 +1,6 @@
-base variants/base
-half variants/half
-t128 variants/t128
-base-b variants/base
-half-b variants/half
-t128-b variants/t128
+win1 variants/win1
+win variants/win
+split variants/split
+win1-b variants/win1
+win-b variants/win
+split-b variants/split
