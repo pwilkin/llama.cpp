@@ -1,4 +1,4 @@
-idx variants/idx
-pool variants/pool
-all variants/all
-idx-b variants/idx
+last variants/last
+qrw variants/qrw
+last-b variants/last
+qrw-b variants/qrw

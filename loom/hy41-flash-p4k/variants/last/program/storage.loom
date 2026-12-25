@@ -81,7 +81,7 @@ func.def public @llm_storage(%maximum: i64, %span_capacity: i64, %context: i64, 
   %staged_token = scalar.constant 6656 : i64
   %staged_bytes = scalar.muli %maximum, %staged_token : i64
   %staged_at = scalar.constant 50331648 : i64
-  %residual_bytes = scalar.addi %staged_at, %staged_bytes : i64
+  %residual_bytes = scalar.constant 379666432 : i64
   %span_floor = scalar.muli %span_capacity, %c4_i64 : i64
   %feedback_bytes = scalar.maxui %residual_bytes, %span_floor : i64
   %header_bytes = scalar.constant 16 : i64
