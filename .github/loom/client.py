@@ -28,6 +28,19 @@ TAIL = " ".join(f"Tank {i} was filled with {i * 41 % 883} litres on shift {i * 1
 GUIDE = (Path(__file__).resolve().parents[2] / "docs" / "build.md").read_text()[:31000]
 PROMPTS_MORE = {"guide": f"{GUIDE}\n\nWhich CMake option turns on the CUDA backend? Give only its name.", "sum": "What is 17 + 25?", "log": f"{LONG}\n\nHow many passengers did the ferry carry on day 300? Give the number."}
 
+# --steady: five texts of each kind, none a prefix of another, for the reading speed of a warm machine
+PROSE = ["build.md", "backend/SYCL.md", "../tools/server/README.md", "autoparser.md", "backend/OPENCL.md"]
+
+
+def steady_prompt(kind, k):
+    at = 1000 + 700 * k
+    if kind == "document":
+        return " ".join(f"Record {i}: shelf {(i * 7 + k) % 113} holds {(i * 31 + 5 * k) % 997} boxes." for i in range(at, at + 380)) + "\n\nHow many boxes does the last record hold?"
+    if kind == "log":
+        return " ".join(f"On day {i} the ferry carried {(i * 37 + k) % 911} passengers and {(i * 53 + k) % 89} cars to pier {i % 17}." for i in range(at, at + 405)) + "\n\nHow many cars came on the last day?"
+    return (Path(__file__).resolve().parents[2] / "docs" / PROSE[k]).read_text()[:29000] + "\n\nWhat is this text about? One sentence."
+
+
 # longer replies without reasoning, for speed (--bench)
 BENCH = {
     "story": "Write a long story about a lighthouse keeper.",
@@ -148,6 +161,16 @@ def run(args):
             errors.append(f"{name}: empty reply")
         if not row["repeat_identical"]:
             errors.append(f"{name}: a greedy request gave two different replies")
+    if args.steady:
+        # one short round first: the first measured text finds the chip as warm as the last
+        steady = {}
+        for k in range(-1, 5):
+            for kind in ("document", "log", "prose"):
+                row = request(args.url, model, steady_prompt(kind, k % 5) if k >= 0 else "Again. " + steady_prompt(kind, 0), 2, reasoning_effort="none")
+                if k >= 0:
+                    steady.setdefault(kind, []).append([row["prompt_tokens"], row["ttft_s"]])
+        result["steady"] = steady
+        print("steady:", {kind: [round(n / t) for n, t in rows] for kind, rows in steady.items()}, flush=True)
     if args.recall:
         hits = {}
         for kind, prompt, want in recall_jobs(args.recall):
@@ -215,6 +238,16 @@ def report(args):
                 rates = [r["repeat_decode_tok_s"] for k, r in result["requests"].items() if k.startswith(group + "-") and r.get("repeat_decode_tok_s")]
                 cells.append(fmt(sum(1000 / x for x in rates) / len(rates) if rates else None))
             print(f"| {engine} | {' | '.join(cells)} |")
+    if any(r.get("steady") for r in found.values()):
+        kinds = ("document", "log", "prose")
+        print("\nReading speed on a warm machine, five texts of each kind (median, then every one):")
+        print("\n| engine | " + " | ".join(kinds) + " |\n|" + "---|" * (len(kinds) + 1))
+        for engine, result in found.items():
+            cells = []
+            for kind in kinds:
+                rates = [n / t for n, t in result.get("steady", {}).get(kind, [])]
+                cells.append(f"**{sorted(rates)[len(rates) // 2]:.0f}** ({', '.join(f'{x:.0f}' for x in rates)})" if rates else "-")
+            print(f"| {engine} | {' | '.join(cells)} |")
     if len(found) > 1 and "llama" not in found:
         first, *others = found
         for name in others:
@@ -240,6 +273,7 @@ p.add_argument("--check", action="store_true", help="exit 1 when a reply check f
 p.add_argument("--only", default=",".join(PROMPTS), help="comma-separated prompt names")
 p.add_argument("--once", action="store_true", help="send every prompt once: no repeat check")
 p.add_argument("--recall", type=int, default=0, metavar="N", help="also ask N lookups of each kind in the long prompts")
+p.add_argument("--steady", action="store_true", help="also time the reading of fifteen long texts")
 p.add_argument("--prompts", type=Path, help="a JSON file {name: prompt} to use instead")
 p.add_argument("--bench", action="store_true", help="also send the longer speed prompts")
 p.set_defaults(func=run)

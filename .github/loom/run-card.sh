@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Run a Loom card and/or llama.cpp on the same GGUF, one model in memory at a time.
-# usage: run-card.sh probe|card|card-variants|profile|profile-prefill|timeline|llama|card+llama|llama-variants
+# usage: run-card.sh probe|card|card-variants|steady|profile|profile-prefill|timeline|llama|card+llama|llama-variants
 set -euo pipefail
 
 TIMELINE=
-mode=${1:?usage: run-card.sh probe|card|card-variants|profile|profile-prefill|timeline|llama|card+llama|llama-variants}
+mode=${1:?usage: run-card.sh probe|card|card-variants|steady|profile|profile-prefill|timeline|llama|card+llama|llama-variants}
 here=$(cd "$(dirname "$0")" && pwd)
 : "${WORK:?}" "${OUT:?}"
 CARD=${CARD:-loom/hy41-flash}
@@ -287,6 +287,7 @@ case $mode in
     probe) ;;
     card) run_card ;;
     card-variants) run_card_variants ;;
+    steady) CLIENT_ARGS="--only capital,sum --once --steady"; run_card_variants ;;
     profile) profile_card "--only capital,code,polish --once" completion_tokens ;;
     profile-prefill) profile_card "--only document --once --max-tokens 8" prompt_tokens ;;
     timeline) run_timeline ;;
