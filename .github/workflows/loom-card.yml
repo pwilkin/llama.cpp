@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: 'probe = machine and SDK only, card = Loom, card-variants = Loom with every setup in the variants.txt of the card, steady = the reading speed of every variant on fifteen long texts, profile = device time per kernel, profile-prefill = the same for one long prompt, timeline = the start and end of every dispatch of that prompt per variant, llama = llama.cpp reference, llama-variants = one request per llama.cpp setup, roofline = peak rates of the device and of the prefill kernels, kernel-test = the kernels in ktest/<preset> (expert, fuse) against their reference, and their speed'
+        description: 'probe = machine and SDK only, card = Loom, card-variants = Loom with every setup in the variants.txt of the card, steady = the reading speed of every variant on fifteen long texts, profile = device time per kernel, profile-prefill = the same for one long prompt, timeline = the start and end of every dispatch of that prompt per variant, llama = llama.cpp reference, llama-variants = one request per llama.cpp setup, roofline = peak rates of the device and of the prefill kernels, kernel-test = the kernels in ktest/<preset> (expert, fuse) against their reference, and their speed, gates = the correctness gates of loom-skills against llama.cpp, kit-perf = its workloads and stability checks'
         required: true
         default: 'probe'
         type: choice
-        options: [probe, card, card-variants, steady, profile, profile-prefill, timeline, llama, card+llama, llama-variants, roofline, kernel-test]
+        options: [probe, card, card-variants, steady, profile, profile-prefill, timeline, llama, card+llama, llama-variants, roofline, kernel-test, gates, kit-perf]
       card:
         description: 'Card directory on this branch, or huggingface:OWNER/REPO[@REVISION]'
         required: false
@@ -99,6 +99,7 @@ jobs:
 
       - name: Run
         env:
+          GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.run }}
           CARD: ${{ inputs.card }}
           PRESET: ${{ inputs.preset }}

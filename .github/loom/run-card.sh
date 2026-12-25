@@ -296,5 +296,6 @@ case $mode in
     llama-variants) run_variants ;;
     roofline) run_roofline ;;
     kernel-test) run_kernel_test ;;
+    gates|kit-perf) fetch_card; export WORK OUT CARD SDK SERVE_ARGS LLAMA_SHARD; "$here/kit-checks.sh" "${mode#kit-}" ;;
     *) fail "unknown mode $mode" ;;
 esac
