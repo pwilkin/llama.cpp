@@ -1,6 +1,6 @@
 now .
 fold variants/f
-foldpad variants/fx
+window variants/w
 now-b .
 fold-b variants/f
-foldpad-b variants/fx
+window-b variants/w
