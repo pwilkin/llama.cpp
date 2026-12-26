@@ -76618,7 +76618,6 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
   %w_blk_0_indexer_attn_q_b = command.parameter %weights, "blk.0.indexer.attn_q_b.weight" : view<2228224xi8>
   %ix2048 = index.constant 2048 : index
   %w_blk_0_attn_sinks = command.parameter %weights, "blk.0.attn_sinks.weight" : view<32xf32>
-  %ix8256 = index.constant 8256 : index
   %w_blk_0_attn_v_b = command.parameter %weights, "blk.0.attn_v_b.weight" : view<4456448xi8>
   %w_blk_0_attn_output = command.parameter %weights, "blk.0.attn_output.weight" : view<26738688xi8>
   %w_blk_0_post_attention_norm = command.parameter %weights, "blk.0.post_attention_norm.weight" : view<3072xf32>
@@ -76692,7 +76691,6 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
   %w_blk_2_attn_k_b = command.parameter %weights, "blk.2.attn_k_b.weight" : view<6684672xi8>
   %ix2 = index.constant 2 : index
   %w_blk_2_attn_sinks = command.parameter %weights, "blk.2.attn_sinks.weight" : view<64xf32>
-  %ix16448 = index.constant 16448 : index
   %w_blk_2_attn_v_b = command.parameter %weights, "blk.2.attn_v_b.weight" : view<8912896xi8>
   %w_blk_2_attn_output = command.parameter %weights, "blk.2.attn_output.weight" : view<53477376xi8>
   %w_blk_2_post_attention_norm = command.parameter %weights, "blk.2.post_attention_norm.weight" : view<3072xf32>
@@ -78380,8 +78378,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_0_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride0 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride0, %qb, %w_blk_0_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_0_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -78670,8 +78667,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix1, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_1_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride1 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride1, %qb, %w_blk_1_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_1_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix1, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -78996,8 +78992,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix2, %context, %pool, %q, %info, %origins, %arena, %w_blk_2_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride2 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride2, %qb, %w_blk_2_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_2_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix2, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -79322,8 +79317,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix3, %context, %pool, %q, %info, %origins, %arena, %w_blk_3_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride3 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride3, %qb, %w_blk_3_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_3_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix3, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -79648,8 +79642,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix4, %context, %pool, %q, %info, %origins, %arena, %w_blk_4_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride4 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride4, %qb, %w_blk_4_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_4_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix4, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -80019,8 +80012,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix5, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_5_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride5 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride5, %qb, %w_blk_5_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_5_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix5, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -80345,8 +80337,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix6, %context, %pool, %q, %info, %origins, %arena, %w_blk_6_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride6 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride6, %qb, %w_blk_6_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_6_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix6, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -80671,8 +80662,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix7, %context, %pool, %q, %info, %origins, %arena, %w_blk_7_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride7 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride7, %qb, %w_blk_7_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_7_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix7, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -80997,8 +80987,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix8, %context, %pool, %q, %info, %origins, %arena, %w_blk_8_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride8 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride8, %qb, %w_blk_8_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_8_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix8, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -81368,8 +81357,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix9, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_9_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride9 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride9, %qb, %w_blk_9_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_9_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix9, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -81694,8 +81682,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix10, %context, %pool, %q, %info, %origins, %arena, %w_blk_10_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride10 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride10, %qb, %w_blk_10_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_10_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix10, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -82041,8 +82028,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix11, %context, %pool, %q, %info, %origins, %arena, %w_blk_11_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride11 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride11, %qb, %w_blk_11_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_11_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix11, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -82367,8 +82353,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix12, %context, %pool, %q, %info, %origins, %arena, %w_blk_12_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride12 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride12, %qb, %w_blk_12_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_12_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix12, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -82738,8 +82723,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix13, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_13_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride13 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride13, %qb, %w_blk_13_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_13_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix13, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -83064,8 +83048,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix14, %context, %pool, %q, %info, %origins, %arena, %w_blk_14_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride14 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride14, %qb, %w_blk_14_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_14_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix14, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -83390,8 +83373,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix15, %context, %pool, %q, %info, %origins, %arena, %w_blk_15_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride15 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride15, %qb, %w_blk_15_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_15_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix15, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -83716,8 +83698,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix16, %context, %pool, %q, %info, %origins, %arena, %w_blk_16_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride16 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride16, %qb, %w_blk_16_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_16_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix16, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -84087,8 +84068,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix17, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_17_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride17 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride17, %qb, %w_blk_17_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_17_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix17, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -84413,8 +84393,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix18, %context, %pool, %q, %info, %origins, %arena, %w_blk_18_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride18 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride18, %qb, %w_blk_18_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_18_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix18, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -84739,8 +84718,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix19, %context, %pool, %q, %info, %origins, %arena, %w_blk_19_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride19 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride19, %qb, %w_blk_19_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_19_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix19, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -85065,8 +85043,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix20, %context, %pool, %q, %info, %origins, %arena, %w_blk_20_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride20 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride20, %qb, %w_blk_20_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_20_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix20, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -85456,8 +85433,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix21, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_21_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride21 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride21, %qb, %w_blk_21_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_21_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix21, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -85782,8 +85758,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix22, %context, %pool, %q, %info, %origins, %arena, %w_blk_22_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride22 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride22, %qb, %w_blk_22_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_22_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix22, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -86108,8 +86083,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix23, %context, %pool, %q, %info, %origins, %arena, %w_blk_23_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride23 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride23, %qb, %w_blk_23_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_23_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix23, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -86434,8 +86408,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix24, %context, %pool, %q, %info, %origins, %arena, %w_blk_24_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride24 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride24, %qb, %w_blk_24_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_24_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix24, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -86805,8 +86778,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix25, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_25_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride25 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride25, %qb, %w_blk_25_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_25_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix25, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -87131,8 +87103,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix26, %context, %pool, %q, %info, %origins, %arena, %w_blk_26_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride26 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride26, %qb, %w_blk_26_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_26_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix26, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -87457,8 +87428,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix27, %context, %pool, %q, %info, %origins, %arena, %w_blk_27_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride27 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride27, %qb, %w_blk_27_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_27_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix27, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -87783,8 +87753,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix28, %context, %pool, %q, %info, %origins, %arena, %w_blk_28_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride28 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride28, %qb, %w_blk_28_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_28_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix28, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -88154,8 +88123,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix29, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_29_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride29 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride29, %qb, %w_blk_29_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_29_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix29, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -88480,8 +88448,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix30, %context, %pool, %q, %info, %origins, %arena, %w_blk_30_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride30 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride30, %qb, %w_blk_30_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_30_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix30, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -88826,8 +88793,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix31, %context, %pool, %q, %info, %origins, %arena, %w_blk_31_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride31 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride31, %qb, %w_blk_31_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_31_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix31, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -89152,8 +89118,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix32, %context, %pool, %q, %info, %origins, %arena, %w_blk_32_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride32 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride32, %qb, %w_blk_32_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_32_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix32, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -89523,8 +89488,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix33, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_33_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride33 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride33, %qb, %w_blk_33_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_33_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix33, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -89849,8 +89813,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix34, %context, %pool, %q, %info, %origins, %arena, %w_blk_34_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride34 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride34, %qb, %w_blk_34_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_34_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix34, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -90175,8 +90138,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix35, %context, %pool, %q, %info, %origins, %arena, %w_blk_35_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride35 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride35, %qb, %w_blk_35_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_35_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix35, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -90501,8 +90463,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix36, %context, %pool, %q, %info, %origins, %arena, %w_blk_36_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride36 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride36, %qb, %w_blk_36_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_36_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix36, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -90872,8 +90833,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix37, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_37_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride37 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride37, %qb, %w_blk_37_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_37_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix37, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -91198,8 +91158,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix38, %context, %pool, %q, %info, %origins, %arena, %w_blk_38_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride38 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride38, %qb, %w_blk_38_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_38_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix38, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -91524,8 +91483,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix39, %context, %pool, %q, %info, %origins, %arena, %w_blk_39_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride39 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride39, %qb, %w_blk_39_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_39_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix39, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -91850,8 +91808,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h64_w512_s1f[%t](%t, %ix40, %context, %pool, %q, %info, %origins, %arena, %w_blk_40_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, view<64xf32>, buffer)
     }
-    %vo_stride40 = scf.select %huge, %ix16448, %ix16384 : index
-    kernel.launch @g_hy_hg_vof_h64[%t](%t, %vo_stride40, %qb, %w_blk_40_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h64[%t](%t, %ix16384, %qb, %w_blk_40_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<8912896xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h64_w512_s8[%t](%t, %ix40, %context, %pool, %q, %info, %origins, %arena, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -92221,8 +92178,7 @@ command.def public @llm_verify() launch(%weights: buffer, %h: buffer, %metadata:
     } else {
     kernel.launch @g_hy_attn_h32_s1f[%t](%t, %ix41, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_41_attn_sinks, %qb) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
     }
-    %vo_stride41 = scf.select %huge, %ix8256, %ix8192 : index
-    kernel.launch @g_hy_hg_vof_h32[%t](%t, %vo_stride41, %qb, %w_blk_41_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%t](%t, %ix8192, %qb, %w_blk_41_attn_v_b, %gate, %info, %q) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     kernel.launch @g_hy_attn_h32_s8[%t](%t, %ix41, %context, %pool, %q, %info, %origins, %arena, %sel, %qb, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
     scf.if %single {
@@ -92839,7 +92795,6 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
   %w_blk_42_indexer_compressor_norm = command.parameter %weights, "blk.42.indexer_compressor_norm.weight" : view<128xf32>
   %w_blk_42_indexer_attn_q_b = command.parameter %weights, "blk.42.indexer.attn_q_b.weight" : view<2228224xi8>
   %w_blk_42_attn_sinks = command.parameter %weights, "blk.42.attn_sinks.weight" : view<32xf32>
-  %ix8256 = index.constant 8256 : index
   %w_blk_42_attn_v_b = command.parameter %weights, "blk.42.attn_v_b.weight" : view<4456448xi8>
   %w_blk_42_attn_output = command.parameter %weights, "blk.42.attn_output.weight" : view<26738688xi8>
   %w_blk_42_post_attention_norm = command.parameter %weights, "blk.42.post_attention_norm.weight" : view<3072xf32>
@@ -93283,9 +93238,8 @@ command.def public @llm_mtp_propose() launch(%w_embed: buffer, %w_head: buffer, 
     kernel.launch @g_hy_ones[%lvg50](%t, %info, %s_vo) : [index](index, buffer, buffer)
     %lvg51 = index.mul %t, %lvgo : index
     kernel.launch @g_hy_attn_h32_s1f[%lvg51](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %w_blk_42_attn_sinks, %acc) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, view<32xf32>, buffer)
-    %vo_stride42 = scf.select %huge, %ix8256, %ix8192 : index
     %lvg52 = index.mul %t, %lvgo : index
-    kernel.launch @g_hy_hg_vof_h32[%lvg52](%t, %vo_stride42, %acc, %w_blk_42_attn_v_b, %gate, %info, %vo16) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
+    kernel.launch @g_hy_hg_vof_h32[%lvg52](%t, %ix8192, %acc, %w_blk_42_attn_v_b, %gate, %info, %vo16) : [index](index, index, buffer, view<4456448xi8>, buffer, buffer, buffer)
   } else {
     %lvg53 = index.mul %t, %lvgo : index
     kernel.launch @g_hy_attn_h32_s8[%lvg53](%t, %ix0, %context, %pool, %q, %info, %origins, %arena, %sel, %acc, %ml) : [index](index, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer)
