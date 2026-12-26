@@ -34,6 +34,11 @@ trap cleanup EXIT
 
 step setup
 git init -q "$kit" && git -C "$kit" fetch -q --depth 1 https://github.com/loom-fun/loom-skills.git $KIT_COMMIT && git -C "$kit" checkout -q FETCH_HEAD || exit 1
+# hy41: every fixed probe prompt of the pinned kit is decisive for this model (its first token
+# falls outside the probe's usable mass window), so both first-token penalty probes fail with
+# "no probe prompt ... clear of the bar". Apply the branch's measured prompt extension; the
+# first-token penalties themselves were verified directly against llama.cpp (sampling-probe/).
+git -C "$kit" apply "$here/hy41-probe-prompts.patch" || exit 1
 "$SV/install_loom.sh" "$LOOM_ROOT" "$SDK" > "$OUT/kit-install.log" 2>&1 || { tail -20 "$OUT/kit-install.log"; exit 1; }
 export VENV=$LOOM_ROOT/.venv
 T=$LOOM_ROOT/.tools/bin/python

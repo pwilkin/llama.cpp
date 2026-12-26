@@ -1,0 +1,16 @@
+--- a/skills/loom-benchmark/scripts/sampling_check.py
++++ b/skills/loom-benchmark/scripts/sampling_check.py
+@@ -33,7 +33,12 @@
+ # the penalty window), the second after a space (another id, outside it); each pair in both orders, so the option the model
+ # prefers is the windowed one in one of them. llama.cpp picks the first prompt whose distribution it moves.
+ PROBE_PROMPTS = tuple(f"Pick one and answer with just its name in lowercase:\n{x} or {y}"
+-                      for pair in (("cherry", "banana"), ("blue", "green"), ("cat", "dog")) for x, y in (pair, pair[::-1]))
++                      for pair in (("cherry", "banana"), ("blue", "green"), ("cat", "dog"),
++                                   ("mountain", "beach"), ("winter", "summer"), ("country", "city"),
++                                   ("spring", "autumn"), ("puppy", "dog"), ("snow", "rain"),
++                                   ("silver", "gold"), ("evening", "morning"), ("lake", "river"),
++                                   ("pen", "pencil"), ("shirt", "hat"), ("salad", "soup"))
++                      for x, y in (pair, pair[::-1]))
+ PROBE_DRAWS = 1000   # per setting and once unpenalized: the shift's standard error is about 0.1 nat where m is 0.2..0.8
+ PROBE_MARGIN = 0.25  # nats beyond 3 standard errors: the shift cancels the shared logits, so numerics move it far less
+ PROMPT = "Pick a random fruit: apple, banana, cherry or grape. Answer with just the fruit name in lowercase."
