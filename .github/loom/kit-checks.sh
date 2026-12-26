@@ -97,7 +97,7 @@ else
     check c4_card "$T" "$B/c4_steady.py" "$url" 4 --model "$id" --thinking off --runs 3 || failed+=" c4"
     check fullctx "$T" "$B/ctx_admit.py" "$pkg" "$url" --complete || failed+=" fullctx"
     check over-capacity "$T" "$B/ctx_admit.py" "$pkg" "$url" --over-capacity || failed+=" over-capacity"
-    check cancel-reuse "$T" "$B/cancel_reuse.py" "$pkg" "$url" --out cancel_reuse.json || failed+=" cancel-reuse"
+    check cancel-reuse "$T" "$B/cancel_reuse.py" "$pkg" "$url" --tokens 12000 --out cancel_reuse.json || failed+=" cancel-reuse"
     check longout "$T" "$kit/.github/scripts/r9700_func.py" "$url" "$id" "$OUT/longout.json" --max-tokens 4096 --only max_output_tokens || failed+=" longout"
     check determinism-alone "$T" "$B/determinism.py" "$url" --model "$id" --reps 5 --log determinism.jsonl || failed+=" determinism-alone"
     # requests that share a pass round differently, so a difference here is information, not a failure
