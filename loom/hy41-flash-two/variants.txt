@@ -1,5 +1,7 @@
 mtp variants/mtp
+stock variants/stock
 two .
 dfly variants/dfly
-mtp-b variants/mtp
 two-b .
+stock-b variants/stock
+mtp-b variants/mtp

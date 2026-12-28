@@ -18,6 +18,7 @@
      "path": "program/prepare.loom",
      "data": [
       "weights.loom",
+      "head_weights.loom",
       "llm_config.json"
      ]
     },

@@ -62,6 +62,9 @@ global.rodata.def @epoch_tokens_key = bytes("6c6c6d2e65706f63685f746f6b656e73")
 // "draft"
 global.rodata.def @draft_scope = bytes("6472616674")
 
+// "head_weights.loom"
+global.rodata.def @head_policy_name = bytes("686561645f776569676874732e6c6f6f6d")
+
 // "weights.loom"
 global.rodata.def @policy = bytes("776569676874732e6c6f6f6d")
 
@@ -180,6 +183,7 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
   // the drafter checkpoint (card parameter scope "draft")
   %draft_scope = global.load @draft_scope : buffer
   %draft_source = func.call @source_scope(%draft_scope) : (buffer) -> (i32)
+  %head_policy = global.load @head_policy_name : buffer
   scf.if %drafting {
     %propose_root = global.load @propose_root : buffer
     %epoch_spans_key = global.load @epoch_spans_key : buffer
@@ -221,7 +225,7 @@ func.def public @prepare(%prefill: i64, %context: i64, %pool: i64, %rows: i64, %
       %pstage_b0 = scalar.constant 0 : i32
       func.call @parameter(%pstage, %pstage_b0, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
       %pstage_b1 = scalar.constant 1 : i32
-      func.call @parameter(%pstage, %pstage_b1, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
+      func.call @parameter(%pstage, %pstage_b1, %c0_source, %checkpoint, %head_policy) : (i32, i32, i32, i32, buffer)
       %pstage_b2 = scalar.constant 2 : i32
       func.call @parameter(%pstage, %pstage_b2, %c0_source, %checkpoint, %policy) : (i32, i32, i32, i32, buffer)
       %pstage_b3 = scalar.constant 3 : i32

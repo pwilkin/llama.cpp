@@ -347,7 +347,8 @@
   "depth": 3,
   "gguf": "Hy4.1-flash-DFly2.1-Q8_0.gguf",
   "dfly": 5,
-  "two": true
+  "two": true,
+  "head_policy": "head_weights.loom"
  },
  "sampling_options": [
   "temperature",
