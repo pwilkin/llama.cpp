@@ -280,7 +280,7 @@ public:
 
     void set_input(const llama_ubatch * ubatch) override {
         mctx->get_idx()->set_input_k_idxs(k_idxs, ubatch);
-        mctx->set_input_kpool(pool_cells, pool_idxs, pool_mask, tail_idxs, sel_mask, new_pool_idxs, new_pool_rep, ubatch);
+        mctx->get_kpool()->set_input(pool_cells, pool_idxs, pool_mask, tail_idxs, sel_mask, new_pool_idxs, new_pool_rep, ubatch, mctx->get_idx()->get_n_kv());
     }
 
     bool can_reuse(const llm_graph_params & params) override {
@@ -294,12 +294,12 @@ public:
         bool res = true;
 
         res &= k_idxs->ne[0]     == params.ubatch.n_tokens;
-        res &= pool_cells->ne[0] == mctx->get_n_kpool();
+        res &= pool_cells->ne[0] == mctx->get_kpool()->get_n_pool();
         res &= pool_mask->ne[1]  == params.ubatch.n_tokens;
         res &= tail_idxs->ne[1]  == params.ubatch.n_tokens;
         // The scatter mask shape follows n_kv.
         res &= n_kv              == idx->get_n_kv();
-        res &= n_new             == std::max(mctx->get_n_kpool_new(), 1u);
+        res &= n_new             == std::max(mctx->get_kpool()->get_n_new(), 1u);
 
         return res;
     }
@@ -326,11 +326,11 @@ llama_model_glm5_next::llm_graph_input_kpool * llama_model_glm5_next::graph::bui
     GGML_ASSERT(mctx_idx != nullptr);
 
     const uint32_t kpool  = hparams.indexer_kpool;
-    const uint32_t n_pool = mctx_hyb->get_n_kpool();
+    const uint32_t n_pool = mctx_hyb->get_kpool()->get_n_pool();
     const uint32_t n_kv   = mctx_idx->get_n_kv();
     // a ubatch that completes no pool still builds one dummy entry, so the graph does not
     // change shape every kpool tokens
-    const uint32_t n_new = std::max(mctx_hyb->get_n_kpool_new(), 1u);
+    const uint32_t n_new = std::max(mctx_hyb->get_kpool()->get_n_new(), 1u);
 
     auto inp = std::make_unique<llm_graph_input_kpool>(mctx_hyb, kpool);
 
@@ -361,7 +361,7 @@ llama_model_glm5_next::llm_graph_input_kpool * llama_model_glm5_next::graph::bui
         if (!cparams.fused_top_k_mask) {
             inp->sel_mask = ggml_new_tensor_4d(ctx0, GGML_TYPE_F32, n_sel, 1, 1, n_tokens);
             ggml_set_input(inp->sel_mask);
-            // set_input_kpool always fills the mask, so it stays allocated in every graph
+            // llama_kpool_context::set_input always fills the mask, so it stays allocated in every graph
             ggml_build_forward_expand(gf, inp->sel_mask);
         }
     }
@@ -370,7 +370,7 @@ llama_model_glm5_next::llm_graph_input_kpool * llama_model_glm5_next::graph::bui
 
     inp->new_pool_idxs = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, kpool*n_new);
     ggml_set_input(inp->new_pool_idxs);
-    // one scatter row per new pool, each a distinct rep row (see kpool_build_state)
+    // one scatter row per new pool, each a distinct rep row (see llama_kpool_context::build_state)
     inp->new_pool_rep = ggml_new_tensor_1d(ctx0, GGML_TYPE_I64, n_new);
     ggml_set_input(inp->new_pool_rep);
 
@@ -945,7 +945,7 @@ ggml_tensor * llama_model_glm5_next::graph::build_kpool_select(
     packed = ggml_reshape_3d(ctx0, packed, 3*n_embd_indexer, 1, n_tokens);
     ggml_build_forward_expand(gf, mctx_lid->cpy_k(ctx0, packed, inp_kpool->k_idxs, il));
 
-    auto kpool_cache = mctx_hyb->get_kpool_access(ctx0, il, n_embd_indexer);
+    auto kpool_cache = mctx_hyb->get_kpool()->get_access(ctx0, il, n_embd_indexer);
     const int64_t n_kv = mctx_lid->get_n_kv();
 
     // flash attention requires an f16 mask
