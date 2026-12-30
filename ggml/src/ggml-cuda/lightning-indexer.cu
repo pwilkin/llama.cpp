@@ -1,11 +1,14 @@
 #include "common-arch.cuh"
 #include "common-context.cuh"
+#include "common-launch.cuh"
 #include "common-reduce.cuh"
 #include "common-math.cuh"
 #include "lightning-indexer.cuh"
 #include "fattn-vec-quant.cuh"
 #include "convert.cuh"
 #include "mma.cuh"
+
+#include <algorithm>
 
 // tokens scored per block by the tile kernel
 #define LIGHTNING_INDEXER_TILE_TOKENS 8
@@ -492,6 +495,127 @@ static __global__ void lightning_indexer_kernel_tile(
     }
 }
 
+// one warp per token: a warp keeps the query heads of its token in registers, all warps of a block share the staged keys
+// lane l and lane l + 16 hold the two halves of the heads for key l
+template <int N_HEAD, int WARPS_PER_BLOCK, int K_TILES>
+static __global__ void lightning_indexer_kernel_mma_tokens(
+        const float * Q, const char * K, const float * W, const half * M, float * dst,
+        const int n_batch, const int n_kv, const int kv_per_block, const int nem3,
+        const int64_t nb1,  const int64_t nb3,
+        const int64_t nbq1, const int64_t nbq2, const int64_t nbq3,
+        const int64_t nbk2, const int64_t nbk3,
+        const int64_t nbw1, const int64_t nbw3,
+        const int64_t nbm1, const int64_t nbm3) {
+#if defined(AMD_WMMA_AVAILABLE) && defined(AMD_WMMA_128B_AVAILABLE)
+    constexpr int WAVE_SIZE    = ggml_cuda_get_physical_warp_size();
+    constexpr int N_EMBD       = 128;
+    constexpr int N_EMBD_TILES = N_EMBD/16;
+    constexpr int N_VEC        = N_EMBD/8; // int4 per key
+    constexpr int NTHREADS     = WARPS_PER_BLOCK*WAVE_SIZE;
+    constexpr int NKEYS        = K_TILES*16;
+    constexpr int STRIDE       = N_EMBD/2 + 4;
+    constexpr int NLOAD        = NKEYS*N_VEC/NTHREADS;
+    static_assert(N_HEAD % 16 == 0, "N_HEAD must be a multiple of 16");
+    static_assert(NKEYS*N_VEC % NTHREADS == 0, "all threads must load the same number of key vectors");
+
+    using tile_ab = ggml_cuda_mma::tile<16, 8, half2, ggml_cuda_mma::get_input_data_layout()>;
+    using tile_d  = ggml_cuda_mma::tile<16, 16, float, ggml_cuda_mma::DATA_LAYOUT_J_MAJOR>;
+
+    const int  tid      = threadIdx.y*WAVE_SIZE + threadIdx.x;
+    const int  i_batch  = blockIdx.y*WARPS_PER_BLOCK + threadIdx.y;
+    const int  i_stream = blockIdx.z;
+    const bool live     = i_batch < n_batch;
+
+    __shared__ __align__(16) half2 k_shared[NKEYS][STRIDE];
+
+    tile_ab Aq[N_HEAD/16][N_EMBD_TILES];
+    float   w[N_HEAD/16][tile_d::ne];
+    if (live) {
+        const char  * q_base = (const char *) Q + i_batch*nbq2 + i_stream*nbq3;
+        const float * w_base = (const float *) ((const char *) W + i_batch*nbw1 + i_stream*nbw3);
+#pragma unroll
+        for (int hc = 0; hc < N_HEAD/16; ++hc) {
+#pragma unroll
+            for (int et = 0; et < N_EMBD_TILES; ++et) {
+#pragma unroll
+                for (int l = 0; l < tile_ab::ne; ++l) {
+                    const float2 q = ((const float2 *) (q_base + (hc*16 + tile_ab::get_i(l))*nbq1))[et*8 + tile_ab::get_j(l)];
+                    Aq[hc][et].x[l] = make_half2(q.x, q.y);
+                }
+            }
+#pragma unroll
+            for (int l = 0; l < tile_d::ne; ++l) {
+                w[hc][l] = w_base[hc*16 + tile_d::get_i(l)];
+            }
+        }
+    }
+
+    const char * k_base   = K + i_stream*nbk3;
+    const half * m_base   = (const half *) ((const char *) M + i_batch*nbm1 + (i_stream%nem3)*nbm3);
+    float      * dst_base = (float *) ((char *) dst + i_batch*nb1 + i_stream*nb3);
+
+    const auto load_k = [&](const int k0, int4 * v) {
+#pragma unroll
+        for (int i = 0; i < NLOAD; ++i) {
+            const int c    = i*NTHREADS + tid;
+            const int i_kv = k0 + c/N_VEC;
+            v[i] = i_kv < n_kv ? ((const int4 *) (k_base + i_kv*nbk2))[c % N_VEC] : make_int4(0, 0, 0, 0);
+        }
+    };
+
+    const int k_begin = blockIdx.x*kv_per_block;
+    const int k_end   = min(k_begin + kv_per_block, n_kv);
+
+    // load the next keys before the current ones are scored, to hide the memory latency
+    int4 k_next[NLOAD];
+    load_k(k_begin, k_next);
+    for (int k0 = k_begin; k0 < k_end; k0 += NKEYS) {
+#pragma unroll
+        for (int i = 0; i < NLOAD; ++i) {
+            const int c = i*NTHREADS + tid;
+            *(int4 *) &k_shared[c/N_VEC][4*(c % N_VEC)] = k_next[i];
+        }
+        if (k0 + NKEYS < k_end) {
+            load_k(k0 + NKEYS, k_next);
+        }
+        __syncthreads();
+
+        if (live) {
+#pragma unroll
+            for (int kt = 0; kt < K_TILES; ++kt) {
+                tile_d Dqk[N_HEAD/16];
+#pragma unroll
+                for (int et = 0; et < N_EMBD_TILES; ++et) {
+                    tile_ab Bk;
+                    ggml_cuda_mma::load_generic(Bk, &k_shared[kt*16][et*8], STRIDE);
+#pragma unroll
+                    for (int hc = 0; hc < N_HEAD/16; ++hc) {
+                        ggml_cuda_mma::mma(Dqk[hc], Aq[hc][et], Bk);
+                    }
+                }
+                float score = 0.0f;
+#pragma unroll
+                for (int hc = 0; hc < N_HEAD/16; ++hc) {
+#pragma unroll
+                    for (int l = 0; l < tile_d::ne; ++l) {
+                        score += fmaxf(Dqk[hc].x[l], 0.0f)*w[hc][l];
+                    }
+                }
+                score += ggml_cuda_shfl_xor(score, 16);
+                const int i_kv = k0 + kt*16 + threadIdx.x;
+                if (threadIdx.x < 16 && i_kv < n_kv) {
+                    dst_base[i_kv] = score + __half2float(m_base[i_kv]);
+                }
+            }
+        }
+        __syncthreads();
+    }
+#else
+    GGML_UNUSED_VARS(Q, K, W, M, dst, n_batch, n_kv, kv_per_block, nem3, nb1, nb3, nbq1, nbq2, nbq3, nbk2, nbk3, nbw1, nbw3, nbm1, nbm3);
+    NO_DEVICE_CODE;
+#endif // defined(AMD_WMMA_AVAILABLE) && defined(AMD_WMMA_128B_AVAILABLE)
+}
+
 #define LIGHTNING_INDEXER_CASE(lightning_indexer_kernel, n_embd, n_head, K, type_K)         \
     if (K->type == (type_K)) {                                                              \
         lightning_indexer_kernel<WARPS_PER_BLOCK, K_VECS_PER_BLOCK, n_embd, n_head, type_K> \
@@ -555,6 +679,38 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
 
     const int device = ggml_cuda_get_device();
     const int cc     = ggml_cuda_info().devices[device].cc;
+
+    // share the keys between the tokens, this can be slower for smaller batches
+    if (GGML_CUDA_CC_IS_RDNA4(cc) && n_embd == 128 && n_head >= 16 && n_batch >= 8 && k->type == GGML_TYPE_F16) {
+        constexpr int WARPS_PER_BLOCK = 16;
+        constexpr int K_TILES         = 4;
+        const int num_batch_blocks = (n_batch + WARPS_PER_BLOCK - 1)/WARPS_PER_BLOCK;
+
+        // each block loads its queries once, so give it as many keys as leaves enough blocks to fill the device
+        const int64_t kv_split     = int64_t(n_kv)*num_batch_blocks*n_stream/128;
+        const int     kv_per_block = GGML_PAD(std::clamp<int64_t>(kv_split, 1, 2048), K_TILES*16);
+
+        const ggml_cuda_kernel_launch_params launch_params(
+            dim3((n_kv + kv_per_block - 1)/kv_per_block, num_batch_blocks, n_stream),
+            dim3(ggml_cuda_info().devices[device].warp_size, WARPS_PER_BLOCK), 0, ctx.stream());
+
+        const auto launch = [&](auto kernel) {
+            ggml_cuda_kernel_launch(kernel, launch_params,
+                q_d, k_d, w_d, m_d, dst_d,
+                n_batch, n_kv, kv_per_block, int(nem3),
+                int64_t(nb1),  int64_t(nb3),
+                int64_t(nbq1), int64_t(nbq2), int64_t(nbq3),
+                int64_t(nbk2), int64_t(nbk3),
+                int64_t(nbw1), int64_t(nbw3),
+                int64_t(nbm1), int64_t(nbm3));
+        };
+        switch (n_head) {
+            case 16: launch(lightning_indexer_kernel_mma_tokens<16, WARPS_PER_BLOCK, K_TILES>); return;
+            case 32: launch(lightning_indexer_kernel_mma_tokens<32, WARPS_PER_BLOCK, K_TILES>); return;
+            case 64: launch(lightning_indexer_kernel_mma_tokens<64, WARPS_PER_BLOCK, K_TILES>); return;
+            default: break;
+        }
+    }
 
     if (n_embd == 128 && n_head == 64) {
         if ((turing_mma_available(cc) || amd_mfma_available(cc) || amd_wmma_available(cc)) && k->type != GGML_TYPE_F32 && k->type != GGML_TYPE_BF16) {

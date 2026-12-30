@@ -2193,6 +2193,16 @@ void add_eval_cases_attention(std::vector<std::unique_ptr<test_case>> & test_cas
         }
     }
 
+    // token and key tails of the MMA kernel that shares the keys between the tokens
+    for (int nh : { 16, 32, 64 }) {
+        for (int kv : { 65, 2049 }) {
+            for (int bs : { 7, 8, 33 }) {
+                test_cases.emplace_back(new test_lightning_indexer(128, nh, kv, bs, 2, 1, GGML_TYPE_F16));
+            }
+        }
+        test_cases.emplace_back(new test_lightning_indexer(128, nh, 65, 33, 2, 2, GGML_TYPE_F16, 16));
+    }
+
     // Token and key tails of the vector (batch < 8) and XMX indexer kernels; 129 tokens span two work-groups.
     for (int kv : { 255, 4097 }) {
         for (int bs : { 1, 7, 8, 33, 129 }) {
