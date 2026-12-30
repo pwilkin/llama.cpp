@@ -1,5 +1,6 @@
 #pragma once
 
+#include "llama-kpool.h"
 #include "llama-kv-cache.h"
 
 #include <vector>
@@ -75,6 +76,7 @@ public:
 
     llama_kv_cache * get_mla() const;
     llama_kv_cache * get_lid() const;
+    llama_kpool    * get_kpool() const; // nullptr when the indexer does not score pools
 
 private:
     // we keep indexer KV cache hparams instance here as llama_kv_cache stores only reference to it
@@ -83,6 +85,11 @@ private:
 
     std::unique_ptr<llama_kv_cache> kv_mla;
     std::unique_ptr<llama_kv_cache> kv_lid;
+    std::unique_ptr<llama_kpool>    kpool;
+
+    // no-ops when the indexer does not score pools
+    void      kpool_stale_set(llama_seq_id seq_id, llama_pos p0);
+    llama_pos kpool_stale_pos(llama_seq_id seq_id, llama_pos p0) const;
 };
 
 class llama_kv_cache_dsa_context : public llama_memory_context_i {
@@ -127,14 +134,21 @@ public:
 
     const llama_kv_cache_context * get_mla() const;
     const llama_kv_cache_context * get_lid()  const;
+    const llama_kpool_context    * get_kpool() const; // nullptr when the indexer does not score pools
 
 private:
-    //llama_kv_cache_dsa * kv;
+    llama_kv_cache_dsa * kv = nullptr;
+
+    // update context only: the pool bound grew, see llama_kpool::get_reserve_stale
+    const bool reserve_stale = false;
 
     // the index of the next ubatch to process
     size_t i_next = 0;
 
     std::vector<llama_ubatch> ubatches;
+
+    // null unless the indexer scores pools, declared before ctx_lid as it copies the slots
+    const std::unique_ptr<llama_kpool_context> ctx_kpool;
 
     const llama_memory_context_ptr ctx_mla;
     const llama_memory_context_ptr ctx_lid;

@@ -83,12 +83,8 @@ void llama_kv_cache_dsa_iswa::clear(bool data) {
 }
 
 bool llama_kv_cache_dsa_iswa::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
-    bool res = true;
-
-    res = res & kv_dsa->seq_rm(seq_id, p0, p1);
-    res = res & kv_swa->seq_rm(seq_id, p0, p1);
-
-    return res;
+    // the DSA cache can refuse, so try it first
+    return kv_dsa->seq_rm(seq_id, p0, p1) && kv_swa->seq_rm(seq_id, p0, p1);
 }
 
 void llama_kv_cache_dsa_iswa::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
@@ -160,6 +156,11 @@ llama_memory_context_ptr llama_kv_cache_dsa_iswa::init_batch(llama_batch_allocr 
             break;
         }
 
+        // the graph reserve is too small for this batch: the context runs a memory update, which reserves again, then retries
+        if (kv_dsa->get_kpool() && kv_dsa->get_kpool()->shared_update(ubatches)) {
+            return std::make_unique<llama_kv_cache_dsa_iswa_context>(LLAMA_MEMORY_STATUS_FAILED_PREPARE);
+        }
+
         auto sinfos_mla = kv_dsa->get_mla()->prepare(ubatches);
         if (sinfos_mla.empty()) {
             break;
@@ -199,6 +200,11 @@ llama_memory_context_ptr llama_kv_cache_dsa_iswa::init_batch(llama_batch_allocr 
         if (balloc.get_n_used() < balloc.get_n_tokens()) {
             // failed to find a suitable split
             break;
+        }
+
+        // the graph reserve is too small for this batch: the context runs a memory update, which reserves again, then retries
+        if (kv_dsa->get_kpool() && kv_dsa->get_kpool()->shared_update(ubatches)) {
+            return std::make_unique<llama_kv_cache_dsa_iswa_context>(LLAMA_MEMORY_STATUS_FAILED_PREPARE);
         }
 
         auto sinfos_mla = kv_dsa->get_mla()->prepare(ubatches);
