@@ -3970,6 +3970,69 @@ ggml_tensor * llm_graph_context::build_fused_top_k_mask(
     return cur;
 }
 
+// length of the cell lists in whole flash attention tiles: n_group times one token's selection, which bounds the
+// union of the group's picked blocks plus each token's own tail. a list then takes the same bytes at every group
+// size, so the prompt-size reserve graph covers them all
+uint32_t llm_graph_top_k_rows_size(uint32_t n_sel, uint32_t n_group) {
+    return n_group*GGML_PAD(n_sel, 256);
+}
+
+// tokens per cell list, 0 for the n_kv-wide mask: flash attention reads only the listed rows, so the other
+// sequences of a unified cache cost nothing
+// with few tokens per sequence (decode, drafts) each token has its own list, a prompt shares one list per 8 tokens,
+// the query tile of the flash attention kernels
+// every graph takes the lists, at any cache size: a graph of another shape replaces the reserved allocation, and
+// the growing graphs of a prompt then re-plan it at every ubatch
+uint32_t llm_graph_top_k_rows_group(const llama_cparams & cparams, const llama_ubatch & ubatch) {
+    if (!cparams.flash_attn || !cparams.fused_kv_rows || !cparams.fused_top_k_mask) {
+        return 0;
+    }
+    return ubatch.n_tokens <= 8*ubatch.n_seqs_unq && ubatch.n_tokens <= 64 ? 1 : 8;
+}
+
+// the cells that ggml_top_k_mask keeps, as one list per group of n_group rows for ggml_flash_attn_ext_rows
+// internal op "ggml_internal_top_k_rows", see ggml_compute_forward_top_k_rows in ggml-cpu/ops.cpp
+//
+// top_k, score, blocks, extra: as in ggml_top_k_mask
+// type I32: [n_res, ceil(ne1/n_group), ne2, ne3] the cells of the picks that are live in any row of the group, in pick
+//           order, then the extra cells of each row of the group, then padding. dead picks, cells out of [0, n_kv)
+//           and the padding are -1
+// F16, F32: [n_res, ceil(ne1/n_group)*n_group, ne2, ne3] the mask of each row over its group's list: 0 where the entry
+//           is a cell of a live pick of the row or one of its own extra cells, else -inf. the rows past ne1 that
+//           complete the last group are -inf
+// a cell that is listed twice is attended twice, the picks and the extra cells of a row must not overlap
+ggml_tensor * llm_graph_context::build_top_k_rows(
+         ggml_tensor * top_k,
+         ggml_tensor * score,
+         ggml_tensor * blocks,
+         ggml_tensor * extra,
+             int64_t   n_kv,
+             int64_t   n_res,
+             int64_t   n_group,
+           ggml_type   type) const {
+    GGML_ASSERT(type == GGML_TYPE_I32 || type == GGML_TYPE_F16 || type == GGML_TYPE_F32);
+    GGML_ASSERT(top_k->type == GGML_TYPE_I32 && score->type == GGML_TYPE_F32);
+    GGML_ASSERT(blocks->type == GGML_TYPE_I32 && extra->type == GGML_TYPE_I32);
+    GGML_ASSERT(score->ne[1] == top_k->ne[1] && score->ne[2] == top_k->ne[2] && score->ne[3] == top_k->ne[3]);
+    GGML_ASSERT(extra->ne[1] == top_k->ne[1] && extra->ne[2] == top_k->ne[2] && extra->ne[3] == top_k->ne[3]);
+    GGML_ASSERT(blocks->ne[1] == score->ne[0] && blocks->ne[2] == 1 && blocks->ne[3] == 1);
+    GGML_ASSERT(n_kv > 0 && n_kv <= INT32_MAX);
+    // a group marks its rows in the bits of one 32-bit word per pick
+    GGML_ASSERT(n_group >= 1 && n_group <= 32);
+    GGML_ASSERT(n_res >= std::min(blocks->ne[1], n_group*top_k->ne[0])*blocks->ne[0] + n_group*extra->ne[0]);
+
+    const int64_t n_grp1 = (top_k->ne[1] + n_group - 1)/n_group;
+    const int64_t ne1    = type == GGML_TYPE_I32 ? n_grp1 : n_grp1*n_group;
+
+    ggml_tensor * args[] = { top_k, score, blocks, extra };
+    ggml_tensor * res = ggml_custom_4d(ctx0, type, n_res, ne1, top_k->ne[2], top_k->ne[3], args, 4,
+            nullptr, GGML_N_TASKS_MAX, const_cast<char *>("ggml_internal_top_k_rows"));
+    const int32_t params[2] = { (int32_t) n_kv, (int32_t) n_group };
+    memcpy(&res->op_params[GGML_INTERNAL_OP_PARAMS], params, sizeof(params));
+
+    return res;
+}
+
 ggml_tensor * llm_graph_context::build_top_k_mask(
         ggml_tensor * kq_mask,
         ggml_tensor * top_k,

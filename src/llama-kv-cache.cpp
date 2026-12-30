@@ -2153,7 +2153,7 @@ void llama_kv_cache::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch 
 }
 
 void llama_kv_cache::set_input_kpool(ggml_tensor * pool_idxs, ggml_tensor * pool_pos, ggml_tensor * pool_mask, ggml_tensor * tail_idxs,
-        const llama_ubatch * ubatch, const slot_info & sinfo, uint32_t kpool, uint32_t n_kv) const {
+        const llama_ubatch * ubatch, const slot_info & sinfo, uint32_t kpool, uint32_t n_kv, bool pad_tail) const {
     GGML_ASSERT(n_stream == 1 && "TODO: support multiple streams");
     GGML_ASSERT(pool_idxs->ne[0] == kpool && tail_idxs->ne[0] == kpool);
     GGML_ASSERT(pool_mask->type == GGML_TYPE_F16);
@@ -2259,10 +2259,11 @@ void llama_kv_cache::set_input_kpool(ggml_tensor * pool_idxs, ggml_tensor * pool
             pool_mask_data[i*n_pool + seq_pools[s][g]] = zero;
         }
 
-        // the token's own pool, up to the token itself, the token's cell again for the members it does not have yet
+        // the token's own pool, up to the token itself
+        const int32_t none = pad_tail ? -1 : (int32_t) sinfo.idxs[0][i];
         for (int32_t m = 0; m < (int32_t) kpool; ++m) {
             const int32_t rm = group*(int32_t) kpool + m;
-            tail_idxs_data[i*kpool + m] = rm <= r ? order[s][rm] : (int32_t) sinfo.idxs[0][i];
+            tail_idxs_data[i*kpool + m] = rm <= r ? order[s][rm] : none;
         }
     }
 
@@ -3427,8 +3428,8 @@ void llama_kv_cache_context::set_input_pos_bucket(ggml_tensor * dst, const llama
 }
 
 void llama_kv_cache_context::set_input_kpool(ggml_tensor * pool_idxs, ggml_tensor * pool_pos, ggml_tensor * pool_mask, ggml_tensor * tail_idxs,
-        const llama_ubatch * ubatch, uint32_t kpool) const {
-    kv->set_input_kpool(pool_idxs, pool_pos, pool_mask, tail_idxs, ubatch, sinfos[i_cur], kpool, n_kv);
+        const llama_ubatch * ubatch, uint32_t kpool, bool pad_tail) const {
+    kv->set_input_kpool(pool_idxs, pool_pos, pool_mask, tail_idxs, ubatch, sinfos[i_cur], kpool, n_kv, pad_tail);
 }
 
 void llama_kv_cache_context::set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const {

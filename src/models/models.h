@@ -2662,6 +2662,7 @@ struct llama_model_hy_v4_flash : public llama_model_base {
                 llm_graph_input_attn_k_dsa_iswa * inp_attn,
                 llm_graph_input_pool * inp_pool,
                 ggml_tensor * kq_mask,
+                ggml_tensor ** sel_rows, // set to the row lists, the result is then the mask over them
                 int il);
 
         // routed experts run at n_expert_latent, the router and the shared expert at n_embd

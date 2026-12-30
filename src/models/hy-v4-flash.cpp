@@ -687,7 +687,7 @@ public:
     virtual ~llm_graph_input_pool() = default;
 
     void set_input(const llama_ubatch * ubatch) override {
-        mctx->set_input_kpool(pool_idxs, pool_pos, pool_mask, tail_idxs, ubatch, kpool);
+        mctx->set_input_kpool(pool_idxs, pool_pos, pool_mask, tail_idxs, ubatch, kpool, pad_tail);
     }
 
     bool can_reuse(const llm_graph_params & params) override {
@@ -696,6 +696,7 @@ public:
         bool res = true;
         res &= pool_idxs->ne[1] == n_pool(mctx, params.cparams.n_seq_max, kpool);
         res &= tail_idxs->ne[1] == params.ubatch.n_tokens;
+        res &= n_group == 0 || n_group == llm_graph_top_k_rows_group(params.cparams, params.ubatch);
         return res;
     }
 
@@ -711,6 +712,8 @@ public:
 
     const llama_kv_cache_context * mctx;
     const uint32_t kpool;
+    uint32_t n_group  = 0;     // tokens per cell list, 0 for the n_kv-wide mask
+    bool     pad_tail = false; // the row lists must not name a cell twice, the unfused mask needs valid cells
 };
 
 llama_model_hy_v4_flash::llm_graph_input_pool * llama_model_hy_v4_flash::graph::build_inp_pool(
@@ -721,6 +724,9 @@ llama_model_hy_v4_flash::llm_graph_input_pool * llama_model_hy_v4_flash::graph::
     const int64_t  n_pool = llm_graph_input_pool::n_pool(mctx_lid, cparams.n_seq_max, kpool);
 
     auto inp = std::make_unique<llm_graph_input_pool>(mctx_lid, kpool);
+
+    inp->n_group  = hparams.indexer_kpool_select_tail ? llm_graph_top_k_rows_group(cparams, ubatch) : 0;
+    inp->pad_tail = inp->n_group > 0;
 
     inp->pool_idxs = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, kpool, n_pool);
     inp->pool_pos  = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_pool*hparams.n_pos_per_embd());
@@ -767,7 +773,7 @@ ggml_tensor * llama_model_hy_v4_flash::graph::build_pool_select(
         ggml_tensor * cur, ggml_tensor * qr, ggml_tensor * inp_pos, float freq_base,
         const llama_layer & layer,
         llm_graph_input_attn_k_dsa_iswa * inp_attn, llm_graph_input_pool * inp_pool,
-        ggml_tensor * kq_mask, int il) {
+        ggml_tensor * kq_mask, ggml_tensor ** sel_rows, int il) {
     const auto * inp_dsa  = inp_attn->get_dsa();
     const auto * mctx_lid = inp_dsa->mctx->get_lid();
 
@@ -836,6 +842,23 @@ ggml_tensor * llama_model_hy_v4_flash::graph::build_pool_select(
     ggml_tensor * top_k = ggml_top_k(ctx0, score, n_top_pool); // [n_top_pool, n_tokens], unordered
 
     ggml_tensor * tail = hparams.indexer_kpool_select_tail ? inp_pool->tail_idxs : nullptr;
+
+    if (inp_pool->n_group > 0) {
+        // the pools and the tail hold only cells the token can see, so the kq_mask is not needed
+        const int64_t n_res = llm_graph_top_k_rows_size(kpool*n_top_pool + tail->ne[0], inp_pool->n_group);
+
+        *sel_rows = build_top_k_rows(top_k, score, inp_pool->pool_idxs, tail, n_kv, n_res, inp_pool->n_group, GGML_TYPE_I32);
+        cb(*sel_rows, "indexer_sel_rows", il);
+
+        ggml_tensor * sel = build_top_k_rows(top_k, score, inp_pool->pool_idxs, tail, n_kv, n_res, inp_pool->n_group, GGML_TYPE_F16);
+        cb(sel, "indexer_sel", il);
+
+        // probed with the row-list attention: a backend without the op keeps the mask path
+        res->add_fused_node({LLM_FUSED_OP_FLASH_ATTN_KV_ROWS, *sel_rows, il});
+        res->add_fused_node({LLM_FUSED_OP_FLASH_ATTN_KV_ROWS, sel,       il});
+
+        return sel;
+    }
 
     if (cparams.fused_top_k_mask) {
         // a pick scored -inf (another sequence, a later or unused pool) is dropped
@@ -938,15 +961,24 @@ ggml_tensor * llama_model_hy_v4_flash::graph::build_attention(
         ggml_build_forward_expand(gf, Kcur);
         ggml_build_forward_expand(gf, mctx_mla->cpy_k(ctx0, Kcur, inp_dsa->get_k_idxs_mla(), il));
 
+        ggml_tensor * sel_rows = nullptr;
         ggml_tensor * sel = build_pool_select(cur, qr, inp_pos, freq_base_l, layer,
-                inp_attn, inp_pool, inp_dsa->self_attn_mask_mla.raw, il);
-
-        const int64_t n_sel = hparams.indexer_top_k;
+                inp_attn, inp_pool, inp_dsa->self_attn_mask_mla.raw, &sel_rows, il);
 
         ggml_tensor * k = mctx_mla->get_k(ctx0, il);
         ggml_tensor * v = ggml_view_4d(ctx0, k, kv_lora_rank, k->ne[1], k->ne[2], k->ne[3], k->nb[1], k->nb[2], k->nb[3], 0);
 
-        attn = build_attn_mha(Qcur, k, v, sel, nullptr, nullptr, nullptr, layer.attn_sinks, layer.wv_b, n_sel, kq_scale, il);
+        if (sel_rows) {
+            // one slice per group of tokens, the queries are padded to whole groups and the padding is dropped
+            const int64_t n_groups = sel_rows->ne[1];
+            sel  = ggml_reshape_4d(ctx0, sel, sel->ne[0], inp_pool->n_group, 1, n_groups);
+            Qcur = ggml_pad(ctx0, Qcur, 0, 0, inp_pool->n_group*n_groups - n_tokens, 0);
+
+            attn = build_attn_mha(Qcur, k, v, sel, sel_rows, nullptr, nullptr, layer.attn_sinks, layer.wv_b, 0, kq_scale, il);
+            attn = ggml_view_2d(ctx0, attn, attn->ne[0], n_tokens, attn->nb[1], 0);
+        } else {
+            attn = build_attn_mha(Qcur, k, v, sel, nullptr, nullptr, nullptr, layer.attn_sinks, layer.wv_b, hparams.indexer_top_k, kq_scale, il);
+        }
     }
     cb(attn, "attn_kqv", il);
 

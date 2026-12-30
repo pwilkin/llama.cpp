@@ -1141,6 +1141,10 @@ struct llm_graph_amax_src1 {
     ggml_tensor * scale_s; // scale to undo on the matmul result, or nullptr
 };
 
+// see build_top_k_rows
+uint32_t llm_graph_top_k_rows_size (uint32_t n_sel, uint32_t n_group);
+uint32_t llm_graph_top_k_rows_group(const llama_cparams & cparams, const llama_ubatch & ubatch);
+
 struct llm_graph_context {
     const llama_model & model;
 
@@ -1484,6 +1488,17 @@ struct llm_graph_context {
             ggml_tensor * kq_mask, // [n_kv, n_tokens/n_stream, 1, n_stream]
             ggml_tensor * top_k,   // [n_top, n_tokens]
                     int   il) const;
+
+    // the cells that ggml_top_k_mask keeps, as row lists for ggml_flash_attn_ext_rows or as the mask over these lists
+    ggml_tensor * build_top_k_rows(
+            ggml_tensor * top_k,
+            ggml_tensor * score,
+            ggml_tensor * blocks,
+            ggml_tensor * extra,
+                int64_t   n_kv,
+                int64_t   n_res,   // see llm_graph_top_k_rows_size
+                int64_t   n_group, // see llm_graph_top_k_rows_group
+              ggml_type   type) const;
 
     // kq_mask with only the cells named by top_k left visible, for sparse attention
     ggml_tensor * build_top_k_mask(
